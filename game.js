@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 let M = null; // procedural models (models.js); simple placeholders if it fails to load
-try { M = await import('./models.js?v=13'); } catch (e) { console.warn('models.js failed to load', e); }
+try { M = await import('./models.js?v=14'); } catch (e) { console.warn('models.js failed to load', e); }
 
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -388,6 +388,78 @@ dummy.position.copy(DUMMY_POS); scene.add(castAll(dummy));
 const dummySign = label('🎯 TRAIN RANGE', '#ffb27a', 0.6); dummySign.position.set(DUMMY_POS.x, 2.6, DUMMY_POS.z); scene.add(dummySign);
 colliders.push({ x: DUMMY_POS.x, z: DUMMY_POS.z, r: 0.6 });
 
+// ---- dice: CSS 3D cubes, coloured per die type ----
+const DIE_COL = { W: '#f4efe2', G: '#62e070', D: '#58aeff', R: '#ff6161', C: 'linear-gradient(135deg, #7a3cff, #ff5ec4)' };
+const PIPS = [[4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]];
+const pips = n => `<b class="pips">${[...Array(9)].map((_, k) => `<s class="${PIPS[n - 1].includes(k) ? 'on' : ''}"></s>`).join('')}</b>`;
+const die3d = (ch, label, cls = '') => `<div class="d3 ${cls}" style="--dc:${DIE_COL[ch] || '#fff'}"><div class="cube"><i class="f f-1">${label}</i>${[6, 3, 4, 5, 2].map((n, i) => `<i class="f f-${i + 2}">${pips(n)}</i>`).join('')}</div></div>`;
+
+// ---- upgrade stations: walk up to one and its menu opens ----
+const PIP_TEX = {};
+function dieMats(col) { // 6 faces with pips, for the 3D dice on the shop counter
+  return [1, 6, 2, 5, 3, 4].map(n => new THREE.MeshLambertMaterial({ map: PIP_TEX[col + n] ||= canvasTex((g, S) => {
+    g.fillStyle = col; g.fillRect(0, 0, S, S); g.strokeStyle = '#0003'; g.lineWidth = 6; g.strokeRect(3, 3, S - 6, S - 6);
+    g.fillStyle = '#222'; for (const k of PIPS[n - 1]) { g.beginPath(); g.arc(S * (0.25 + (k % 3) * 0.25), S * (0.25 + ((k / 3) | 0) * 0.25), S * 0.08, 0, 7); g.fill(); }
+  }, 1, 1, 64) }));
+}
+const DIE_GEO = new THREE.BoxGeometry(0.3, 0.3, 0.3), shopDice = [];
+function solidBox(x1, z1, x2, z2) { fences.push({ x1, z1, x2, z2: z1 }, { x1: x2, z1, x2, z2 }, { x1, z1: z2, x2, z2 }, { x1, z1, x2: x1, z2 }); } // walls the player can't pass
+function lectern(x, z, ang, col, glyph) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = ang;
+  const add = (geo, m, px, py, pz) => { const o = new THREE.Mesh(geo, m); o.position.set(px, py, pz); o.castShadow = true; g.add(o); return o; };
+  add(new THREE.BoxGeometry(0.8, 0.14, 0.7), mat('#5c3f24'), 0, 0.07, 0);
+  add(new THREE.CylinderGeometry(0.16, 0.2, 1.0, 8), mat('#8a6440'), 0, 0.64, 0);
+  const top = add(new THREE.BoxGeometry(0.95, 0.1, 0.7), mat('#6b4a2c'), 0, 1.2, 0); top.rotation.x = 0.38;
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.56), new THREE.MeshBasicMaterial({ map: canvasTex((c, S) => {
+    const r = c.createLinearGradient(0, 0, 0, S); r.addColorStop(0, col); r.addColorStop(1, '#111'); c.fillStyle = r; c.fillRect(0, 0, S, S);
+    c.font = `${S * 0.5}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(glyph, S / 2, S * 0.45);
+    c.fillStyle = '#fff'; c.font = `bold ${S * 0.16}px system-ui`; c.fillText('▲ UPGRADE', S / 2, S * 0.86);
+  }, 1, 1, 128) }));
+  scr.rotation.x = -Math.PI / 2; scr.position.y = 0.056; top.add(scr); // sits 6mm above the wood: no shared plane
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.9, 32), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.7 }));
+  ring.rotation.x = -Math.PI / 2; ring.position.set(0, 0.03, 1.3); g.add(ring);
+  scene.add(g); colliders.push({ x, z, r: 0.5 });
+  return ring;
+}
+const STATIONS = [
+  { id: 'bows', x: 13, z: 22.2, ang: Math.PI, label: '🏹 BOW SHOP', col: '#ffb800' },
+  { id: 'dummy', x: 15.5, z: 7.5, ang: -Math.PI * 0.75, label: '🎯 DUMMY UPGRADES', col: '#ff7a3d' },
+  { id: 'penup', x: -3.6, z: 19.6, ang: Math.PI * 0.75, label: '🏡 PEN UPGRADES', col: '#5ee06e' },
+];
+for (const st of STATIONS) { // the spot in front where the player stands
+  st.fx = st.x + Math.sin(st.ang) * 1.3; st.fz = st.z + Math.cos(st.ang) * 1.3; st.armed = true;
+  if (st.id === 'bows') st.fx = st.x, st.fz = 20; // in front of the counter
+  const l = label(st.label, '#fff', 0.75); l.position.set(st.x, st.id === 'bows' ? 4.1 : 2.3, st.z); scene.add(l);
+  if (st.id !== 'bows') st.ring = lectern(st.x, st.z, st.ang, st.col, st.label.split(' ')[0]);
+}
+{ // market stall: counter, posts, striped awning, bows on a back board, 3D luck dice on the counter
+  const X = 13, Z = 22.2, g = new THREE.Group(); g.position.set(X, 0, Z);
+  const add = (geo, m, px, py, pz) => { const o = new THREE.Mesh(geo, m); o.position.set(px, py, pz); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
+  add(new THREE.BoxGeometry(4.6, 1.0, 1.0), voxMat('#9a6a3c'), 0, 0.5, -0.9);
+  add(new THREE.BoxGeometry(4.8, 0.1, 1.2), voxMat('#6b4a2c'), 0, 1.05, -0.9); // counter top overhangs the front
+  for (const [px, pz] of [[-2.25, -1.3], [2.25, -1.3], [-2.25, 1.0], [2.25, 1.0]]) add(new THREE.BoxGeometry(0.2, 3.2, 0.2), mat('#7a5230'), px, 1.6, pz);
+  add(new THREE.BoxGeometry(4.3, 2.0, 0.12), voxMat('#b08a5a'), 0, 1.9, 1.0); // back board (sits between the back posts)
+  const stripes = canvasTex((c, S) => { for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#fff4dc' : '#e8463b'; c.fillRect(i * S / 8, 0, S / 8, S); } }, 1, 1, 128);
+  const aw = add(new THREE.BoxGeometry(5.2, 0.1, 2.9), new THREE.MeshLambertMaterial({ map: stripes }), 0, 3.35, -0.15); aw.rotation.x = -0.22;
+  for (let i = 0; i < 9; i++) add(new THREE.BoxGeometry(0.56, 0.28, 0.06), mat(i % 2 ? '#fff4dc' : '#e8463b'), -2.3 + i * 0.575, 2.95, -1.66); // scalloped front edge
+  BOWS.slice(1, 4).forEach((b, i) => { // display bows hang on the board
+    const bow = add(new THREE.TorusGeometry(0.42, 0.035, 6, 18, Math.PI), mat(BOW_COLORS[i + 2]), -1.3 + i * 1.3, 1.9, 0.88); bow.rotation.z = -Math.PI / 2;
+    add(new THREE.BoxGeometry(0.015, 0.84, 0.015), mat('#eeeeee', true), -1.3 + i * 1.3, 1.9, 0.88);
+  });
+  'WGDRC'.split('').forEach((ch, i) => { const d = add(DIE_GEO, dieMats(ch === 'C' ? '#9b5cff' : DIE_COL[ch]), -1.6 + i * 0.8, 1.27, -0.9); d.userData.base = i; shopDice.push(d); });
+  scene.add(g);
+  solidBox(X - 2.4, Z - 1.45, X + 2.4, Z + 1.15);
+}
+function updateStations(dt) {
+  shopDice.forEach(d => { d.rotation.x += dt * 0.7; d.rotation.y += dt * (0.9 + d.userData.base * 0.1); d.position.y = 1.27 + Math.abs(Math.sin(clock * 2 + d.userData.base)) * 0.12; });
+  for (const st of STATIONS) {
+    if (st.ring) st.ring.material.opacity = 0.45 + Math.sin(clock * 4) * 0.25;
+    const d = Math.hypot(P.x - st.fx, P.z - st.fz);
+    if (d > 2) st.armed = true;
+    if (st.armed && d < 1.1 && mode === 'walk' && !cine && !paused()) { st.armed = false; openPanel(st.id); SFX.good(); }
+  }
+}
+
 // locked zones are hidden behind a dark wall
 let cover = null, shownReach = -1;
 function placeCover() {
@@ -553,7 +625,7 @@ function startShot() {
 function updateShot(dt) {
   if (!shot) return;
   const a = shot.a, to = new THREE.Vector3(a.x, (a.o.userData.height || 1) * a.o.scale.x * 0.55, a.z);
-  shot.t += shot.slow ? dt * 0.03 : dt; shot.real = (shot.real || 0) + dt;
+  shot.t += shot.slow ? dt * 0.03 : dt; shot.real = (shot.real || 0) + dt; shot.dtReal = dt;
   if (shot.phase === 'draw') { // close-up over the shoulder while the bow is drawn
     const fwd = to.clone().sub(hero.position).setY(0).normalize();
     cineCam.position.copy(heroLook(fwd, 2.2 - shot.t * 0.6, 0.75, 1.9)); cineCam.lookAt(to);
@@ -574,10 +646,17 @@ function updateShot(dt) {
   // camera swings from behind the arrow to a tight side-on close-up
   const k = clamp(shot.real / 0.5, 0, 1), side = new THREE.Vector3().crossVectors(dir, up).normalize();
   cineCam.position.copy(p).addScaledVector(dir, -2.4 * (1 - k) + 0.2 * k).addScaledVector(side, 1.5 * k).addScaledVector(up, 0.6 * (1 - k) + 0.12 * k);
-  cineCam.lookAt(p.clone().addScaledVector(dir, 4 * (1 - k) + 0.25 * k));
+  const look = p.clone().addScaledVector(dir, 4 * (1 - k) + 0.25 * k);
+  if (shot.rolled && !shot.slow) { // luck is known: pull out wide to watch the arrow land
+    shot.w = Math.min(1, (shot.w || 0) + shot.dtReal * 1.6); const w = shot.w * shot.w * (3 - 2 * shot.w);
+    const back = shot.from.clone().sub(to).setY(0).normalize(), sideH = new THREE.Vector3(-back.z, 0, back.x);
+    const wide = to.clone().addScaledVector(back, 4.5).addScaledVector(sideH, 4).setY(3.2);
+    cineCam.position.lerp(wide, w); look.lerp(p.clone().lerp(to, 0.5), w);
+  }
+  cineCam.lookAt(look);
   if (!shot.rolled && t >= 0.35) { shot.rolled = shot.slow = true; mRate = 0.5; rollDice(shot); }
   if (Math.random() < 0.6) burst(p, '#fff4c0', 1, 0.3);
-  if (t >= 1) { const shot0 = shot; scene.remove(shot.o); shot = null; cine.snap = false; hitAnimal(a, shot0.c); }
+  if (t >= 1) { const shot0 = shot; shot = null; cine.snap = false; hitAnimal(a, shot0.c, shot0.o); }
 }
 
 // ---- egg: grows with the size roll, wobbles, hatches; mutations get their own effects ----
@@ -621,11 +700,18 @@ function updateCine(dt) {
       float3(hero.position.clone().setY(2.3), 'READY!', '#ffd84d', true);
     }
     if (cine.t > 1.8) { cine = null; smoothT = 1; document.body.classList.remove('cine'); hero.userData.play?.('ready'); msg('Drag to look around · 🏹 to shoot'); }
-  } else if (cine.kind === 'egg' && cine.egg) {
-    const eg = cine.egg, k = 1 - Math.exp(-dt * 10);
-    eg.g.scale.setScalar(eg.g.scale.x + (cine.scale - eg.g.scale.x) * k);
-    eg.g.rotation.z = Math.sin(cine.t * 38) * cine.shake * 0.22;
-    if (eg.open) { // shell halves fly apart
+  } else if (cine.kind === 'egg') {
+    const eg = cine.egg, k = 1 - Math.exp(-dt * 10), v = cine.victim;
+    if (v && !eg) v.rotation.z = Math.sin(cine.t * 30) * 0.12 * Math.max(0, 1 - cine.t); // stunned wobble
+    if (v && eg) { // spun and shrunk into the egg
+      v.scale.multiplyScalar(1 - Math.min(1, dt * 2.6)); v.rotation.y += dt * 14;
+      v.position.lerp(cine.pos.clone().setY(0.6), Math.min(1, dt * 4));
+      if (Math.random() < 0.7) burst(v.position.clone().setY(0.8), cine.col, 2, 1.5);
+      if (v.scale.x < 0.03) { scene.remove(v); cine.victim = null; burst(cine.pos.clone().setY(0.7), '#ffffff', 18, 3); SFX.good(); }
+    }
+    if (eg) eg.g.scale.setScalar(eg.g.scale.x + (cine.scale - eg.g.scale.x) * k);
+    if (eg) eg.g.rotation.z = Math.sin(cine.t * 38) * cine.shake * 0.22;
+    if (eg?.open) { // shell halves fly apart
       eg.top.position.y += dt * 3; eg.top.rotation.x += dt * 4; eg.bot.position.y -= dt * 0.6;
       eg.top.scale.multiplyScalar(1 - dt * 1.5); eg.bot.scale.multiplyScalar(1 - dt * 1.5);
     }
@@ -633,7 +719,7 @@ function updateCine(dt) {
       const s = cine.model.userData.finalScale; cine.model.scale.setScalar(cine.model.scale.x + (s - cine.model.scale.x) * k);
       cine.model.rotation.y += dt * 0.8; animate(cine.model, dt, 0);
     }
-    const sz = cine.scale, dist = 2.6 + sz * 1.4, ang = cine.t * 0.25;
+    const sz = cine.scale, dist = eg ? 2.6 + sz * 1.4 : 6, ang = cine.ang0 + cine.t * 0.25;
     cineCam.position.set(cine.pos.x + Math.sin(ang) * dist, 1.1 + sz * 0.9, cine.pos.z + Math.cos(ang) * dist);
     cineCam.lookAt(cine.pos.x, 0.55 * sz + 0.2, cine.pos.z);
   }
@@ -685,39 +771,43 @@ async function rollDice(sh) {
   box.innerHTML = ''; tot.textContent = ''; tot.className = ''; roll.hidden = false;
   sfx(70, 2.5, 'sine', 0.18, 35); // slow-mo whoom
   await sleep(450);
-  if (!c.rolls.length) box.innerHTML = '<div class="rdie dull">x1</div>'; // Twig Bow has no luck dice
+  if (!c.rolls.length) box.innerHTML = die3d('W', 'x1', 'land dull'); // Twig Bow has no luck dice
   for (let i = 0; i < c.rolls.length; i++) {
-    const el = document.createElement('div'); el.className = 'rdie spin'; el.textContent = '🎲'; box.append(el);
-    for (let n = 0; n < 8; n++) { el.textContent = 'x' + (1 + Math.floor(Math.random() * 40) / 10); SFX.tick(); await sleep(60); }
+    box.insertAdjacentHTML('beforeend', die3d(letters[i], '?', 'roll')); const el = box.lastElementChild, face = el.querySelector('.f-1');
+    for (let n = 0; n < 8; n++) { face.textContent = 'x' + (1 + Math.floor(Math.random() * 40) / 10); SFX.tick(); await sleep(60); }
     const m = c.rolls[i], lucky = m === DICE[letters[i]], good = !lucky && m > 1;
-    el.textContent = `x${+m.toFixed(2)}`; el.className = 'rdie ' + (lucky ? 'lucky' : good ? 'good' : 'dull');
+    face.textContent = `x${+m.toFixed(2)}`; el.className = `d3 land ${lucky ? 'lucky' : good ? 'good' : 'dull'}`;
     lucky ? SFX.lucky() : good ? SFX.good() : SFX.tick(); shake = lucky ? 0.12 : 0;
-    await sleep(lucky ? 380 : 230);
+    await sleep(lucky ? 420 : 260);
   }
-  await sleep(350);
-  tot.textContent = '✖'; tot.className = 'orb';
-  for (const el of box.children) { // dice fly together and multiply
+  await sleep(300);
+  let prod = 1; tot.textContent = 'x1'; tot.className = 'orb';
+  for (const [i, el] of [...box.children].entries()) { // dice fly together, the total multiplies up
     const r = el.getBoundingClientRect(); el.style.setProperty('--mx', `${innerWidth / 2 - r.left - r.width / 2}px`); el.classList.add('merge');
-    sfx(500 + 120 * [...box.children].indexOf(el), 0.12, 'triangle', 0.06, 1200); await sleep(140);
+    prod *= c.rolls[i] ?? 1; tot.textContent = `x${+prod.toFixed(2)}`;
+    sfx(500 + 140 * i, 0.12, 'triangle', 0.06, 1200); await sleep(220);
   }
-  await sleep(300); tot.textContent = '🎲 x???';
-  await sleep(500);
+  tot.className = ''; void tot.offsetWidth; tot.className = 'boom'; tot.textContent = `x${+c.luck.toFixed(2)} LUCK!`;
+  c.luck >= 3 ? SFX.rare() : SFX.lucky(); shake = 0.25;
+  const f = $('flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
+  await sleep(1100);
+  roll.hidden = true;
   sh.slow = false; mRate = 1; sfx(1200, 0.35, 'sawtooth', 0.04, 200); // time snaps back
 }
-function hitAnimal(a, c) {
+function hitAnimal(a, c, arrow) {
   const p = new THREE.Vector3(a.x, 0.8, a.z);
-  removeAnimal(a);
+  animals = animals.filter(x => x !== a); select = null; // the model stays: it gets drawn into the egg
+  if (arrow) a.o.attach(arrow); // arrow sticks in
   caught = c || rollCatch(a.k, a.r);
-  hitStop = 1.5; shake = 0.7; mRate = 1;
-  const tot = $('rTotal'); $('roll').hidden = false; $('rDice').innerHTML = ''; // explode, then reveal the luck
-  tot.className = ''; void tot.offsetWidth; tot.className = 'boom'; tot.textContent = `x${+caught.luck.toFixed(2)} LUCK!`;
-  burst(p, '#ffd84d', 40, 8); burst(p, '#ff8a3d', 25, 6); SFX.lucky();
+  hitStop = 1; shake = 0.6; mRate = 1; $('roll').hidden = true;
+  burst(p, '#ffd84d', 30, 6); burst(p, '#ff8a3d', 18, 5);
   const f = $('flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
   burst(p, RARITY[a.r].c, 30, 5); burst(p, '#ffffff', 12, 3);
   float3(p.clone().setY(1.8), 'HIT!', '#fff', true);
   SFX.hit();
   if (navigator.vibrate) navigator.vibrate(40);
-  cine = { kind: 'egg', t: 0, pos: new THREE.Vector3(a.x, 0, a.z), scale: 1, shake: 0 };
+  cine = { kind: 'egg', t: 0, pos: new THREE.Vector3(a.x, 0, a.z), scale: 1, shake: 0, victim: a.o, col: RARITY[a.r].c,
+    ang0: Math.atan2(camera.position.x - a.x, camera.position.z - a.z) };
 }
 
 // ---- followers & pen ----
@@ -925,7 +1015,7 @@ function update(dt) {
   else { updateAnimals(shot ? dt * (shot.slow ? 0.02 : 0.2) : dt); updateArrows(dt); updateShot(dt); } // bullet time while the arrow flies
   if (mode === 'range' && !cine) { const a = pickAnimal(innerWidth / 2, innerHeight / 2, 110); if (a !== select?.a) { select = a ? { a } : null; if (a) SFX.tick(); } }
   updateCine(dt); updateEmitters(dt); hero.userData.update?.(dt);
-  updateFollowers(dt); updatePen(dt); updateBow(dt); updateCamera(dt);
+  updateFollowers(dt); updatePen(dt); updateStations(dt); updateBow(dt); updateCamera(dt);
   dummy.userData.update?.(dt, 0);
   pad.material.opacity = 0.4 + Math.sin(clock * 4) * 0.15;
   const tag = $('aimTag'), ta = select?.a;
@@ -934,7 +1024,7 @@ function update(dt) {
     tag.style.transform = `translate(${(v.x + 1) / 2 * innerWidth}px, ${(1 - v.y) / 2 * innerHeight}px) translate(-50%, -100%)`;
     if (tag.dataset.for !== String(ta.o.id)) {
       tag.dataset.for = ta.o.id;
-      tag.innerHTML = `<b>${ZONES[ta.k].a[ta.r]}</b><span style="color:${RARITY[ta.r].c}">${RARITY[ta.r].n}</span><span class="cash">$${short(ZONES[ta.k].base * RARITY[ta.r].m)}/s</span>`;
+      tag.style.setProperty("--rc", RARITY[ta.r].c); tag.innerHTML = `<b>${ZONES[ta.k].a[ta.r]}</b><span style="color:${RARITY[ta.r].c}">${RARITY[ta.r].n}</span><span class="cash">$${short(ZONES[ta.k].base * RARITY[ta.r].m)}/s</span>`;
     }
     tag.hidden = false;
   } else tag.hidden = true;
@@ -989,7 +1079,7 @@ async function catchSequence(c) {
   pending = c;
   const id = ++rolling, alive = () => id === rolling, card = $('card'), sheet = card.firstElementChild, dice = $('cDice'), letters = BOWS[S.bow][2];
   held = false;
-  const egg = makeEgg(c.r); egg.g.position.copy(cine.pos); scene.add(egg.g); cine.egg = egg;
+  const egg = makeEgg(c.r); egg.g.position.copy(cine.pos); egg.g.scale.setScalar(0.01); scene.add(egg.g); cine.egg = egg;
   $('cName').textContent = `🥚 ${ZONES[c.z].a[c.r]} egg`;
   $('cRar').textContent = RARITY[c.r].n; $('cRar').style.color = RARITY[c.r].c;
   card.style.setProperty('--rc', RARITY[c.r].c);
@@ -1000,7 +1090,7 @@ async function catchSequence(c) {
   card.hidden = false;
   sheet.style.animation = 'none'; void sheet.offsetWidth; sheet.style.animation = '';
   burst(cine.pos.clone().setY(0.6), '#ffffff', 16, 3); SFX.good();
-  await sleep(500); if (!alive()) return;
+  await sleep(1500); if (!alive()) return; // animal gets drawn into the egg
 
   $('cTotal').textContent = `🎲 TOTAL LUCK x${+c.luck.toFixed(2)}`;
 
@@ -1043,6 +1133,7 @@ async function catchSequence(c) {
 function endCatch() {
   $('card').hidden = true; pending = null; select = null;
   if (cine?.egg) scene.remove(cine.egg.g);
+  if (cine?.victim) scene.remove(cine.victim);
   if (cine?.model) scene.remove(cine.model);
   cine = null; document.body.classList.remove('cine'); hero.userData.play?.('ready');
 }
@@ -1058,25 +1149,38 @@ let panel = null;
 function row(em, title, sub, btn, data) {
   return `<div class="row"><span class="em">${em}</span><div><b>${title}</b><small>${sub}</small></div>${btn ? `<button data-act="${data}">${btn}</button>` : ''}</div>`;
 }
+function tierRows(list, key, title, sub) { // every tier: owned / buy next / locked
+  return list.map((t, i) => {
+    const own = i <= S[key], next = i === S[key] + 1;
+    return `<div class="row ${own ? 'own' : next ? 'next' : 'locked'}"><span class="em">${i === S[key] ? '⭐' : own ? '✅' : next ? '🛒' : '🔒'}</span>` +
+      `<div><b>${title(t, i)}</b><small>${sub(t, i)}</small></div>` +
+      (next ? `<button data-act="${key}">$${short(t[1])}</button>` : `<button disabled>${i === S[key] ? 'Equipped' : own ? 'Owned' : 'Locked'}</button>`) + '</div>';
+  }).join('');
+}
+const petRows = () => S.pets.length
+  ? S.pets.map((p, i) => [p, i]).sort((a, b) => b[0].inc - a[0].inc).map(([p, i]) =>
+      row(icon(p.z, p.r), petName(p), `<span style="color:${RARITY[p.r].c}">${RARITY[p.r].n}</span> · $${short(p.inc)}/s`, `Sell $${short(p.inc * 10)}`, 'sell' + i)).join('')
+  : '<p class="empty">No animals yet. Step into the 🏹 shooting zone, aim at an animal and shoot, then lead it into the pen.</p>';
 function render() {
-  if (panel === 'shop') {
-    $('ptitle').textContent = '🛒 Shop';
-    const nb = BOWS[S.bow + 1], nd = DUMMIES[S.dummy + 1], np = PENS[S.pen + 1];
-    const dice = s => s ? [...s].map(c => `🎲x${DICE[c]}`).join(' ') : 'no luck dice';
-    $('pbody').innerHTML =
-      row('🏹', `Bow: ${BOWS[S.bow][0]}`, nb ? `Next: ${nb[0]} (${dice(nb[2])})` : dice(BOWS[S.bow][2]), nb && `$${short(nb[1])}`, 'bow') +
-      row('🎯', `Dummy: +${DUMMIES[S.dummy][0]} Range/hit`, nd ? `Next: +${nd[0]} Range/hit` : 'Maxed', nd && `$${short(nd[1])}`, 'dummy') +
-      row('🏡', `Pen: ${slots()} slots`, np ? `Next: ${np[0]} slots` : 'Maxed', np && `$${short(np[1])}`, 'pen');
+  if (panel === 'bows') {
+    $('ptitle').textContent = '🏹 Bow Shop';
+    $('pbody').innerHTML = '<p class="hint">Each luck die rolls when you shoot. Their values multiply into your total luck.</p>' +
+      tierRows(BOWS, 'bow', b => b[0], b => b[2] ? `<span class="dice">${[...b[2]].map(ch => die3d(ch, 'x' + DICE[ch], 'mini')).join('')}</span>Max luck x${+[...b[2]].reduce((m, ch) => m * DICE[ch], 1).toFixed(2)}` : 'No luck dice');
+  } else if (panel === 'dummy') {
+    $('ptitle').textContent = '🎯 Dummy Upgrades';
+    $('pbody').innerHTML = tierRows(DUMMIES, 'dummy', (d, i) => `Dummy Mk ${i + 1}`, d => `+${short(d[0])} Range per hit`);
+  } else if (panel === 'penup') {
+    $('ptitle').textContent = '🏡 Pen Upgrades';
+    $('pbody').innerHTML = tierRows(PENS, 'pen', (p, i) => `Pen level ${i + 1}`, p => `${p[0]} animal slots`) + `<h3>Your animals ${S.pets.length}/${slots()}</h3>` + petRows();
   } else {
     $('ptitle').textContent = `🏡 Pen ${S.pets.length}/${slots()}`;
-    $('pbody').innerHTML = S.pets.length
-      ? S.pets.map((p, i) => [p, i]).sort((a, b) => b[0].inc - a[0].inc).map(([p, i]) =>
-          row(icon(p.z, p.r), petName(p), `<span style="color:${RARITY[p.r].c}">${RARITY[p.r].n}</span> · $${short(p.inc)}/s`, `Sell $${short(p.inc * 10)}`, 'sell' + i)).join('')
-      : '<p>No animals yet. Step into the 🏹 shooting zone, tap an animal, then lead it into the pen.</p>';
+    $('pbody').innerHTML = petRows();
   }
 }
-document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { panel = b.dataset.open; render(); $('panel').hidden = false; held = false; });
+function openPanel(id) { panel = id; render(); $('panel').hidden = false; held = false; joyEnd(); }
+document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openPanel(b.dataset.open));
 $('pclose').onclick = () => { $('panel').hidden = true; panel = null; };
+$('panel').onclick = e => { if (e.target === $('panel')) $('pclose').onclick(); }; // tap outside to close
 $('pbody').onclick = e => {
   const act = e.target.dataset?.act;
   if (!act) return;
@@ -1086,8 +1190,9 @@ $('pbody').onclick = e => {
   } else {
     const list = { bow: BOWS, dummy: DUMMIES, pen: PENS }[act], next = list[S[act] + 1];
     if (!next) return;
-    if (S.money < next[1]) { e.target.textContent = 'Need $' + short(next[1] - S.money); return; }
-    S.money -= next[1]; S[act]++; SFX.coin();
+    if (S.money < next[1]) { e.target.textContent = 'Need $' + short(next[1] - S.money); e.target.classList.add('no'); return; }
+    S.money -= next[1]; S[act]++; SFX.coin(); SFX.rare();
+    if (act === 'bow') hero.userData.setBowColor?.(BOW_COLORS[S.bow]);
   }
   save(); render();
 };
