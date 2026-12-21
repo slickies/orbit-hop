@@ -5,16 +5,56 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0b0d1a">
+<meta name="theme-color" content="#1b2a1e">
 <link rel="manifest" href="manifest.json">
 <title>Arrow Safari</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #0b0d1a; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+  html, body { margin: 0; height: 100%; background: #1b2a1e; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; font-family: system-ui, sans-serif; color: #fff; }
   canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; }
+  button { font: inherit; color: inherit; border: 0; border-radius: 10px; background: #3d7a46; padding: 8px 12px; font-weight: 700; }
+  button:disabled { background: #444; color: #999; }
+  #hud { position: fixed; top: 0; left: 0; right: 0; padding: calc(env(safe-area-inset-top) + 8px) 14px 8px; background: #0008; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #money { font-size: 24px; font-weight: 800; color: #ffd84d; }
+  #income { font-size: 13px; color: #b9e8a0; }
+  #rangebox { text-align: right; font-size: 14px; min-width: 45%; }
+  .bar { height: 7px; background: #0006; border-radius: 4px; margin: 4px 0 2px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: #ff9a3d; }
+  #next { font-size: 11px; color: #ccc; }
+  #nav { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px); background: #0008; }
+  #nav button { flex: 1; padding: 12px; font-size: 17px; }
+  .overlay { position: fixed; inset: 0; background: #000a; display: flex; align-items: flex-end; justify-content: center; }
+  .overlay[hidden] { display: none; }
+  .sheet { background: #22352a; width: 100%; max-width: 480px; max-height: 75vh; border-radius: 18px 18px 0 0; display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom); }
+  .sheet header { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; }
+  .sheet h2 { margin: 0; font-size: 20px; }
+  #pbody { overflow-y: auto; touch-action: pan-y; padding: 0 16px 16px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid #fff1; }
+  .row .em { font-size: 32px; width: 40px; text-align: center; }
+  .row div { flex: 1; }
+  .row small { display: block; color: #bbb; margin-top: 2px; }
+  #card { align-items: center; }
+  #card .sheet { border-radius: 18px; width: calc(100% - 32px); text-align: center; padding: 20px 16px; gap: 6px; }
+  #cEm { font-size: 72px; }
+  #cName { font-size: 22px; font-weight: 800; }
+  #cDice { font-size: 14px; color: #ddd; min-height: 18px; }
+  #cInc { font-size: 26px; font-weight: 800; color: #ffd84d; margin: 6px 0 10px; }
+  #card .btns { display: flex; gap: 10px; }
+  #card .btns button { flex: 1; padding: 14px; font-size: 16px; }
+  #cSell { background: #8a5a2b; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="hud">
+  <div><div id="money">$0</div><div id="income">+$0/s</div></div>
+  <div id="rangebox">🎯 Range <b id="range">0</b><div class="bar"><i id="bar"></i></div><div id="next"></div></div>
+</div>
+<div id="nav"><button data-open="shop">🛒 Shop</button><button data-open="pen">🏡 Pen <span id="penCount"></span></button></div>
+<div id="panel" class="overlay" hidden><div class="sheet"><header><h2 id="ptitle"></h2><button id="pclose">✕</button></header><div id="pbody"></div></div></div>
+<div id="card" class="overlay" hidden><div class="sheet">
+  <div id="cEm"></div><div id="cName"></div><div id="cRar"></div><div id="cDice"></div><div id="cInc"></div>
+  <div class="btns"><button id="cKeep"></button><button id="cSell"></button></div>
+</div></div>
 <script src="game.js"></script>
 </body>
 </html>
