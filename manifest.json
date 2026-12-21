@@ -1,0 +1,9 @@
+{
+  "name": "Orbit Hop",
+  "short_name": "Orbit Hop",
+  "start_url": ".",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#0b0d1a",
+  "theme_color": "#0b0d1a"
+}
