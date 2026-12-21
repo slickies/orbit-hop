@@ -2,9 +2,10 @@
 // step into the shooting zone for a 45° view of the range, tap an animal to shoot it, roll luck dice for size and
 // mutations, then lead your catch into the pen where it earns $/s.
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 let M = null; // procedural models (models.js); simple placeholders if it fails to load
-try { M = await import('./models.js?v=15'); } catch (e) { console.warn('models.js failed to load', e); }
+try { M = await import('./models.js?v=16'); } catch (e) { console.warn('models.js failed to load', e); }
 
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -148,10 +149,12 @@ scene.fog = new THREE.Fog('#cdeeff', 45, 130);
 const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 300);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
-scene.add(new THREE.HemisphereLight('#ffffff', '#6b5a3a', 1.6));
-const sun = new THREE.DirectionalLight('#fff4d6', 1.8); sun.position.set(20, 40, 10); scene.add(sun, sun.target);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.92; // filmic contrast + soft highlights
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; // reflections for standard (metal, gem, fur) materials
+scene.add(new THREE.HemisphereLight('#dff1ff', '#5f7a3a', 1.25)); // sky-blue from above, grass bounce from below
+const sun = new THREE.DirectionalLight('#fff1d0', 2.8); sun.position.set(20, 40, 10); scene.add(sun, sun.target);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.0005;
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
 Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 120 }); sun.shadow.camera.updateProjectionMatrix();
 const castAll = o => { o.traverse(m => { if (m.isMesh) m.castShadow = true; }); return o; };
 
@@ -212,7 +215,8 @@ function label(text, color = '#fff', scale = 1) {
   const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 512; c.height = 128;
   g.font = 'bold 52px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.lineWidth = 10; g.strokeStyle = '#000a'; g.strokeText(text, 256, 64); g.fillStyle = color; g.fillText(text, 256, 64);
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false })); // labels keep their exact colours
   s.scale.set(4 * scale, scale, 1);
   return s;
 }
@@ -292,6 +296,7 @@ function terraceRun(sx, z1, z2, hs, cap, wall) { // one side, z1 > z2
     const x0 = HALF + TIER_X[i], w = HALF + OUTER - x0, xe = i < 2 ? HALF + TIER_X[i + 1] + 0.5 : HALF + OUTER - 0.2;
     vbox(w, h - 0.1, d, wall, sx * (x0 + w / 2), (h - 0.1) / 2, zc);
     vbox(xe - x0 + 0.3, 0.7, d, cap, sx * (x0 - 0.3 + (xe - x0 + 0.3) / 2), h + 0.25, zc); // grass cap overhangs 0.3
+    drips.push({ x: sx * (x0 - 0.25), y: h + 0.57, z: zc, w: 0.16, h: 0.12, d, c: lighten(cap, 0.1) }); // light bevel lip along the cap edge (proud of both faces)
     const lo = i ? hs[i - 1] + 0.9 : 0.6; // only the part of the face that shows above the lower tier
     for (let z = z1 - 0.75; z > z2 + 0.75; z -= 1.5) { // one drip slot per 1.5m: never overlapping
       if (hash(z * 3.1, sx * 7 + i) < 0.45) continue;
@@ -326,6 +331,21 @@ for (const sx of [-1, 1]) {
   }, 1, 1, 128) }));
   eye.position.set(0, 9.5, END + 0.2); scene.add(eye);
 }
+// side-lane flowers and grass clumps (|x| 18–19.4: outside the animal area and clear of the deco slots)
+{
+  const PET = ['#ff5e7a', '#ffd84d', '#ffffff', '#9b7bff', '#ff9a3d'];
+  for (let z = -2; z > END + 2; z -= 1.3) for (const sx of [-1, 1]) {
+    const r = hash(z * 2.3, sx * 5); if (r < 0.35) continue;
+    const x = sx * (18.2 + hash(z, sx) * 1.2), Z = ZONES[clamp(Math.floor(-z / ZW), 0, ZONES.length - 1)];
+    if (r > 0.7 && Z.n !== 'Arctic') { // flower: stem + 4-block bloom
+      specks.push({ x, y: 0.2, z, w: 0.05, h: 0.4, d: 0.05, c: '#3c8a3c' });
+      specks.push({ x, y: 0.43, z, w: 0.2, h: 0.1, d: 0.2, c: PET[(r * 50 | 0) % PET.length] }, { x, y: 0.5, z, w: 0.08, h: 0.06, d: 0.08, c: '#ffe680' });
+    } else for (let k = 0; k < 3; k++) { // grass clump: three blades of different heights
+      const hh = 0.22 + k * 0.08;
+      specks.push({ x: x + (k - 1) * 0.07, y: hh / 2, z: z + (k % 2) * 0.05, w: 0.05, h: hh, d: 0.05, c: lighten(Z.ground, -0.06 + k * 0.05) });
+    }
+  }
+}
 // drips and specks: two instanced meshes, plain colour so they read as solid voxels
 for (const [list, cast] of [[drips, true], [specks, false]]) {
   const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial(), list.length), o = new THREE.Object3D();
@@ -346,6 +366,8 @@ for (const [list, cast] of [[drips, true], [specks, false]]) {
     o.position.y = y + 2.05; o.updateMatrix(); lamps.setMatrixAt(i, o.matrix);
   });
   posts.castShadow = true; scene.add(posts, lamps);
+  const hp = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(spots.flatMap(([x, y, z]) => [x, y + 2.05, z]), 3));
+  scene.add(new THREE.Points(hp, new THREE.PointsMaterial({ map: ambMat.map, color: '#ffcc66', size: 1.3, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }))); // lantern glow
   ZONES.forEach((Z, k) => { for (const sx of [-1, 1]) { const s = label(Z.n.toUpperCase(), '#fff', 1.1); s.position.set(sx * (HALF + 3.2), 8.9, -k * ZW - 8); scene.add(s); } });
 }
 const decorated = new Set();
@@ -526,9 +548,9 @@ function placeCover() {
 function applyMut(o, m) {
   if (!m) return o;
   const color = MUTS[m][2], mats = [];
-  o.traverse(x => { if (x.isMesh && x.material.isMeshLambertMaterial) { x.material = x.material.clone(); mats.push(x.material); } });
+  o.traverse(x => { if (x.isMesh && x.material?.color && !x.material.isMeshBasicMaterial) { x.material = x.material.clone(); mats.push(x.material); } });
   if (color === 'rainbow') o.userData.rainbow = mats;
-  else for (const mt of mats) { mt.color.lerp(new THREE.Color(color), 0.55); mt.emissive = new THREE.Color(color).multiplyScalar(0.3); }
+  else for (const mt of mats) { mt.color.lerp(new THREE.Color(color), 0.55); if (mt.emissive) mt.emissive = new THREE.Color(color).multiplyScalar(0.3); }
   return o;
 }
 function animalModel(z, r, scale = 1, mut = 0) {
@@ -941,7 +963,8 @@ const stringGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.
 bowG.add(new THREE.Line(stringGeo, new THREE.LineBasicMaterial({ color: '#eeeeee' })));
 let nocked = arrowMesh(); nocked.rotation.y = Math.PI; bowG.add(nocked);
 const fpMount = new THREE.Group(); fpMount.rotation.y = Math.PI; bowG.add(fpMount); // bow models face +Z; first person looks down -Z
-const heroBowG = hero.userData.muzzle?.parent?.parent, heroArrowG = hero.userData.muzzle?.parent, heroMount = new THREE.Group();
+const HB = hero.userData.bowMount, HA = hero.userData.arrowMount;
+const heroBowG = HB || hero.userData.muzzle?.parent?.parent, heroArrowG = HA || hero.userData.muzzle?.parent, heroMount = new THREE.Group();
 heroBowG?.add(heroMount);
 function equipBow() {
   const i = S.bow;
@@ -952,10 +975,10 @@ function equipBow() {
   untrack(nocked); bowG.remove(nocked); nocked = track(makeArrowAny(i)); nocked.rotation.y = Math.PI; bowG.add(nocked);
   if (heroBowG && M?.makeBow) { // swap the character's bow and nocked arrow for this tier's models
     const fin = heroBowG.children.filter(c => c.isMesh).map(c => c.material), uses = m => fin.filter(x => x === m).length;
-    heroBowG.children.forEach((c, k) => { if (c.isMesh && (k === 0 || uses(c.material) >= 4)) c.visible = false; }); // grip + limbs; strings stay
+    if (!HB) heroBowG.children.forEach((c, k) => { if (c.isMesh && (k === 0 || uses(c.material) >= 4)) c.visible = false; }); // old player: hide grip + limbs; strings stay
     const hb = track(makeBowAny(i, false)), s2 = 0.55 / (hb.userData.tipY || 0.5);
     hb.scale.setScalar(s2); hb.position.z = -0.205 - (hb.userData.tipZ || -0.2) * s2; heroMount.add(hb);
-    heroArrowG.children.forEach(c => { if (c.isMesh) c.visible = false; });
+    if (!HA) heroArrowG.children.forEach(c => { if (c.isMesh) c.visible = false; });
     heroArrowG.children.filter(c => c.userData.tierArrow).forEach(c => { untrack(c); heroArrowG.remove(c); });
     const ha = track(makeArrowAny(i)); ha.scale.setScalar(0.8); ha.userData.tierArrow = true; heroArrowG.add(ha);
   }
