@@ -80,7 +80,7 @@ function resize() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   fieldTop = $('hud').offsetHeight; bot = H - $('nav').offsetHeight - 80;
   bandH = (bot - fieldTop) / ZONES.length;
-  scenery = ZONES.flatMap((_, z) => Array.from({ length: 7 }, (_, i) => ({ e: DECO[z][i % 3],
+  scenery = ZONES.flatMap((_, z) => Array.from({ length: 7 }, (_, i) => ({ e: DECO[z][i % 3], z, i: i % 3,
     x: (i + 0.2 + Math.random() * 0.6) * W / 7, y: bot - (z + 1) * bandH + 24 + Math.random() * (bandH - 34) })));
 }
 addEventListener('resize', resize);
@@ -113,10 +113,21 @@ const SFX = {
   x2: () => [440, 660, 880].forEach((f, i) => sfx(f, 0.12, 'square', 0.06, 0, i * 0.07)),
 };
 
+// ---- sprites (assets/*.svg; emoji until they load) ----
+const IMG = {};
+function img(src) {
+  if (!IMG[src]) { const i = new Image(); i.onload = () => { i.ok = true; }; i.src = src; IMG[src] = i; }
+  return IMG[src].ok ? IMG[src] : null;
+}
+const animalSrc = (z, r) => `assets/animals/z${z}r${r}.svg`;
+ZONES.forEach((Z, z) => Z.a.forEach((_, r) => img(animalSrc(z, r))));
+const icon = (z, r) => img(animalSrc(z, r)) ? `<img class="icon" src="${animalSrc(z, r)}" alt="">` : ZONES[z].a[r][0];
+const BOW_COLORS = ['#8a5a2b', '#a0522d', '#6b4423', '#7a3b1d', '#5c3a21', '#4a6b8a', '#3f8f5a', '#b03a2e', '#e0b23a'];
+
 // ---- field ----
 let animals = [], floats = [], parts = [], arrow = null, trainT = 0.6, spawnT = ZONES.map(() => 0);
 let clock = 0, shake = 0, flash = 0, bars = 0, hitStop = 0, caught = null, banner = null, aim = -Math.PI / 2;
-let x2 = 0, x2Btn = null, x2T = 12;
+let x2 = 0, x2Btn = null, x2T = 12, drag = null;
 const float = (x, y, txt, c = '#fff', big = false) => floats.push({ x, y, txt, c, t: 0, big });
 function burst(x, y, c, n = 18, sp = 220) {
   for (let i = 0; i < n; i++) {
@@ -127,11 +138,27 @@ function burst(x, y, c, n = 18, sp = 220) {
 
 function spawn(z, quiet) {
   const r = pickRarity(), dir = Math.random() < 0.5 ? -1 : 1;
-  animals.push({ z, r, x: 30 + Math.random() * (W - 60), y: bandY(z) + (Math.random() - 0.5) * bandH * 0.4,
+  animals.push({ z, r, x: 30 + Math.random() * (W - 60), dy: (Math.random() - 0.5) * 0.4, y: 0,
     vx: dir * (20 + Math.random() * 25), life: 45 + Math.random() * 75, ph: Math.random() * 6 });
   if (r >= 3 && !quiet) { banner = { txt: `${r === 4 ? '🌟' : '✨'} ${RARITY[r].n} ${ZONES[z].a[r][1]} in ${ZONES[z].n}!`, c: RARITY[r].c, t: 0 }; SFX.rare(); }
 }
 ZONES.forEach((_, z) => { spawn(z, true); spawn(z, true); });
+
+const pull = () => {
+  if (!drag) return null;
+  const dx = drag.sx - drag.x, dy = drag.sy - drag.y, len = Math.hypot(dx, dy);
+  return len < 25 ? null : { ux: dx / len, uy: dy / len, power: Math.min(1, len / 140) };
+};
+// First animal along the aim ray (for the aim preview).
+function rayHit(ux, uy) {
+  const b = BOW();
+  for (let d = 30; d < 1400; d += 8) {
+    const x = b.x + ux * d, y = b.y + uy * d;
+    if (x < 0 || x > W || y < fieldTop) return { x, y, a: null };
+    for (const a of animals) if (Math.hypot(a.x - x, a.y - y) < 24) return { x, y, a };
+  }
+  return null;
+}
 
 cv.addEventListener('pointerdown', e => {
   const px = e.clientX, py = e.clientY;
@@ -140,20 +167,43 @@ cv.addEventListener('pointerdown', e => {
     return;
   }
   if (arrow || hitStop > 0 || !$('card').hidden) return;
-  let best = null, bd = 38;
-  for (const a of animals) { const d = Math.hypot(a.x - px, a.y - py); if (d < bd) { bd = d; best = a; } }
-  if (!best) return;
-  if (best.z > reach()) { sfx(150, 0.15, 'square', 0.05, 100); return float(best.x, best.y - 24, `Needs ${short(ZONES[best.z].gate)} Range`, '#ff7a7a'); }
-  arrow = { a: best, t: 0, trail: [] };
-  SFX.shoot();
+  drag = { sx: px, sy: py, x: px, y: py, id: e.pointerId };
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+  sfx(180, 0.25, 'triangle', 0.04, 120); // bow creak
 });
+cv.addEventListener('pointermove', e => { if (drag && e.pointerId === drag.id) { drag.x = e.clientX; drag.y = e.clientY; } });
+function release(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const p = pull(), b = BOW();
+  drag = null;
+  if (!p) return float(b.x, b.y - 50, 'Drag back to aim!', '#fff');
+  const spd = 700 + 900 * p.power;
+  arrow = { x: b.x, y: b.y, vx: p.ux * spd, vy: p.uy * spd, trail: [] };
+  aim = Math.atan2(p.uy, p.ux);
+  SFX.shoot();
+}
+cv.addEventListener('pointerup', release);
+cv.addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) drag = null; });
 
-const arrowPos = () => { const b = BOW(), t = arrow.t; return { x: b.x + (arrow.a.x - b.x) * t, y: b.y + (arrow.a.y - b.y) * t - Math.sin(t * Math.PI) * 40 }; };
+function hitAnimal(a) {
+  arrow = null;
+  if (a.z > reach()) {
+    sfx(150, 0.15, 'square', 0.06, 90); burst(a.x, a.y, '#999', 8, 120);
+    return float(a.x, a.y - 26, `Needs ${short(ZONES[a.z].gate)} Range`, '#ff7a7a');
+  }
+  animals = animals.filter(x => x !== a);
+  caught = rollCatch(a.z, a.r);
+  hitStop = 0.35; shake = 0.35; flash = 1;
+  burst(a.x, a.y, RARITY[a.r].c, 30, 260); burst(a.x, a.y, '#fff', 12, 140);
+  float(a.x, a.y - 30, 'HIT!', '#fff', true);
+  SFX.hit();
+  if (navigator.vibrate) navigator.vibrate(40);
+}
 
 function update(dt) {
   clock += dt;
   S.money += income() * dt;
-  const wdt = arrow ? dt * 0.12 : hitStop > 0 ? 0 : dt; // slow-mo while the arrow flies, freeze on impact
+  const wdt = hitStop > 0 ? 0 : arrow ? dt * 0.3 : drag ? dt * 0.45 : dt; // bullet time while aiming/flying, freeze on impact
 
   if (x2 > 0) x2 -= dt;
   if ((trainT -= dt) <= 0) {
@@ -175,32 +225,32 @@ function update(dt) {
 
   for (const a of animals) {
     a.x += a.vx * wdt; a.ph += wdt * 8; a.life -= wdt;
+    a.y = bandY(a.z) + a.dy * bandH; // follows its band when the screen resizes
     if (a.x < 24 || a.x > W - 24) { a.vx *= -1; a.x = Math.max(24, Math.min(W - 24, a.x)); }
     if (a.r >= 3 && Math.random() < dt * 5)
       parts.push({ x: a.x + (Math.random() - 0.5) * 30, y: a.y + (Math.random() - 0.5) * 24, vx: 0, vy: -30, life: 0.7, c: RARITY[a.r].c, s: 2 });
   }
-  animals = animals.filter(a => a.life > 0 || a === arrow?.a);
+  animals = animals.filter(a => a.life > 0);
 
+  const p = pull();
+  if (p) aim = Math.atan2(p.uy, p.ux);
+  else if (!arrow && !drag) aim += (-Math.PI / 2 - aim) * Math.min(1, dt * 3);
   if (arrow) {
-    const b = BOW(), want = Math.atan2(arrow.a.y - b.y, arrow.a.x - b.x);
-    aim += (want - aim) * Math.min(1, dt * 20);
-    arrow.trail.push(arrowPos()); if (arrow.trail.length > 14) arrow.trail.shift();
-    if ((arrow.t += dt / 0.55) >= 1) {
-      const a = arrow.a;
-      animals = animals.filter(x => x !== a);
-      arrow = null;
-      caught = rollCatch(a.z, a.r);
-      hitStop = 0.35; shake = 0.35; flash = 1;
-      burst(a.x, a.y, RARITY[a.r].c, 30, 260); burst(a.x, a.y, '#fff', 12, 140);
-      float(a.x, a.y - 30, 'HIT!', '#fff', true);
-      SFX.hit();
-      if (navigator.vibrate) navigator.vibrate(40);
+    const n = Math.ceil(Math.hypot(arrow.vx, arrow.vy) * dt / 8); // substeps so fast arrows can't skip animals
+    for (let k = 0; k < n && arrow; k++) {
+      arrow.x += arrow.vx * dt / n; arrow.y += arrow.vy * dt / n;
+      const a = animals.find(a => Math.hypot(a.x - arrow.x, a.y - arrow.y) < 24);
+      if (a) hitAnimal(a);
     }
-  } else aim += (-Math.PI / 2 - aim) * Math.min(1, dt * 3);
+    if (arrow) {
+      arrow.trail.push({ x: arrow.x, y: arrow.y }); if (arrow.trail.length > 12) arrow.trail.shift();
+      if (arrow.x < -30 || arrow.x > W + 30 || arrow.y < fieldTop - 30 || arrow.y > H) { arrow = null; float(W / 2, bot - 30, 'Miss!', '#ccc'); }
+    }
+  }
 
   if (hitStop > 0 && (hitStop -= dt) <= 0) showCard(caught);
   shake = Math.max(0, shake - dt); flash = Math.max(0, flash - dt * 3);
-  bars += ((arrow || hitStop > 0 ? 1 : 0) - bars) * Math.min(1, dt * 10);
+  bars += ((arrow || hitStop > 0 ? 1 : drag ? 0.6 : 0) - bars) * Math.min(1, dt * 10);
   if (banner && (banner.t += dt) > 3.5) banner = null;
 
   for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt; p.vx *= 0.98; p.life -= dt; }
@@ -223,8 +273,8 @@ function draw() {
     ctx.fillStyle = g; ctx.fillRect(-30, y0, W + 60, bandH);
     ctx.fillStyle = '#0004'; ctx.fillRect(-30, y0, W + 60, 2);
   });
-  ctx.font = '20px system-ui'; ctx.globalAlpha = 0.55;
-  for (const s of scenery) ctx.fillText(s.e, s.x, s.y);
+  ctx.font = '20px system-ui'; ctx.globalAlpha = 0.6;
+  for (const s of scenery) { const i = img(`assets/deco/z${s.z}d${s.i}.svg`); i ? ctx.drawImage(i, s.x - 16, s.y - 20, 32, 32) : ctx.fillText(s.e, s.x, s.y); }
   ctx.globalAlpha = 1;
   ZONES.forEach((Z, z) => {
     ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'left'; ctx.fillStyle = '#fffc';
@@ -232,16 +282,19 @@ function draw() {
     ctx.textAlign = 'center';
   });
 
+  const pl = pull(), ray = pl && rayHit(pl.ux, pl.uy), aimed = ray?.a;
   ctx.font = '30px system-ui';
   for (const a of animals) {
     const fade = Math.min(1, a.life / 2), hop = Math.abs(Math.sin(a.ph)) * 5;
     ctx.globalAlpha = Math.max(0.2, fade);
     ctx.fillStyle = RARITY[a.r].c + '88';
     ctx.beginPath(); ctx.ellipse(a.x, a.y + 14, 16 - hop, 5, 0, 0, 7); ctx.fill();
-    ctx.save(); ctx.translate(a.x, a.y - hop); if (a.vx > 0) ctx.scale(-1, 1);
+    const im = img(animalSrc(a.z, a.r));
+    ctx.save(); ctx.translate(a.x, a.y - hop); if ((a.vx > 0) === !im) ctx.scale(-1, 1); // SVGs face right, emoji face left
     if (a.r >= 3) { ctx.shadowColor = RARITY[a.r].c; ctx.shadowBlur = 14 + Math.sin(clock * 6) * 6; }
-    if (arrow?.a === a) ctx.scale(1.25, 1.25);
-    ctx.fillText(ZONES[a.z].a[a.r][0], 0, 0); ctx.restore();
+    if (a === aimed) ctx.scale(1.2, 1.2);
+    if (im) { const sz = a.r === 4 ? 56 : 48; ctx.drawImage(im, -sz / 2, 14 - sz * 0.92, sz, sz); } else ctx.fillText(ZONES[a.z].a[a.r][0], 0, 0);
+    ctx.restore();
   }
   ctx.globalAlpha = 1;
 
@@ -258,9 +311,21 @@ function draw() {
   ctx.fillStyle = gg; ctx.fillRect(-30, bot, W + 60, H - bot + 30);
   ctx.fillStyle = '#7fae45'; ctx.fillRect(-30, bot, W + 60, 4);
   const b = BOW(), d = DUMMY();
+  if (pl) { // aim preview: dotted line to the first animal in the path
+    const end = ray || { x: b.x + pl.ux * 1400, y: b.y + pl.uy * 1400 };
+    ctx.save(); ctx.setLineDash([4, 10]); ctx.lineDashOffset = -clock * 40; ctx.lineWidth = 3;
+    ctx.strokeStyle = `rgba(255,255,255,${0.35 + 0.5 * pl.power})`;
+    ctx.beginPath(); ctx.moveTo(b.x + pl.ux * 40, b.y + pl.uy * 40); ctx.lineTo(end.x, end.y); ctx.stroke(); ctx.restore();
+    if (aimed) {
+      ctx.strokeStyle = aimed.z > reach() ? '#ff5d5d' : RARITY[aimed.r].c; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(aimed.x, aimed.y, 28 + Math.sin(clock * 12) * 3, 0, 7); ctx.stroke();
+    }
+  }
+  drawBow(b, pl ? pl.power : 0, !arrow && hitStop <= 0 && $('card').hidden);
   ctx.font = '40px system-ui';
-  ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(aim + Math.PI / 4); ctx.fillText('🏹', 0, 0); ctx.restore();
-  ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(Math.sin(clock * 20) * (trainT > 0.5 ? 0.15 : 0)); ctx.fillText('🎯', 0, 0); ctx.restore();
+  const di = img('assets/dummy.svg');
+  ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(Math.sin(clock * 20) * (trainT > 0.5 ? 0.15 : 0));
+  di ? ctx.drawImage(di, -24, -28, 48, 48) : ctx.fillText('🎯', 0, 0); ctx.restore();
   ctx.font = 'bold 11px system-ui'; ctx.fillStyle = x2 > 0 ? '#ffd84d' : '#fffc';
   ctx.fillText(x2 > 0 ? `x2 TRAINING ${Math.ceil(x2)}s` : 'training', d.x + 18, d.y + 28);
 
@@ -280,13 +345,8 @@ function draw() {
       ctx.strokeStyle = `rgba(255,240,200,${i / tr.length * 0.6})`; ctx.lineWidth = i / tr.length * 6;
       ctx.beginPath(); ctx.moveTo(tr[i - 1].x, tr[i - 1].y); ctx.lineTo(tr[i].x, tr[i].y); ctx.stroke();
     }
-    const p = arrowPos(), q = tr.length > 1 ? tr[tr.length - 2] : b, ang = Math.atan2(p.y - q.y, p.x - q.x);
-    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(ang);
-    ctx.shadowColor = '#fff'; ctx.shadowBlur = 10;
-    ctx.strokeStyle = '#f3e2c0'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-28, 0); ctx.lineTo(0, 0); ctx.stroke();
-    ctx.fillStyle = '#e33'; ctx.fillRect(-30, -4, 7, 3); ctx.fillRect(-30, 1, 7, 3);
-    ctx.fillStyle = '#ddd'; ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-3, -5); ctx.lineTo(-3, 5); ctx.fill();
-    ctx.restore();
+    ctx.save(); ctx.translate(arrow.x, arrow.y); ctx.rotate(Math.atan2(arrow.vy, arrow.vx));
+    ctx.shadowColor = '#fff'; ctx.shadowBlur = 10; drawArrow(); ctx.restore();
   }
 
   for (const p of parts) { ctx.globalAlpha = Math.min(1, p.life * 2); ctx.fillStyle = p.c; ctx.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s); }
@@ -317,6 +377,26 @@ function draw() {
   }
 }
 
+function drawArrow(x = 0) {
+  ctx.strokeStyle = '#f3e2c0'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x - 34, 0); ctx.lineTo(x, 0); ctx.stroke();
+  ctx.fillStyle = '#e33'; ctx.fillRect(x - 36, -4, 8, 3); ctx.fillRect(x - 36, 1, 8, 3);
+  ctx.fillStyle = '#ddd'; ctx.beginPath(); ctx.moveTo(x + 8, 0); ctx.lineTo(x - 3, -5); ctx.lineTo(x - 3, 5); ctx.fill();
+}
+
+// Bow drawn in code so the string can stretch; it points along +x before rotation.
+function drawBow(b, power, loaded) {
+  const tip = 30 * Math.sin(1.25), tx = -10 + 30 * Math.cos(1.25), nock = tx - power * 34;
+  ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(aim);
+  ctx.strokeStyle = '#eee'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(tx, -tip); ctx.lineTo(nock, 0); ctx.lineTo(tx, tip); ctx.stroke();
+  if (loaded) drawArrow(nock + 34);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#1d1a16'; ctx.lineWidth = 9; ctx.beginPath(); ctx.arc(-10, 0, 30, -1.25, 1.25); ctx.stroke();
+  ctx.strokeStyle = BOW_COLORS[S.bow] || BOW_COLORS[0]; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(-10, 0, 30, -1.25, 1.25); ctx.stroke();
+  ctx.fillStyle = '#2b1d10'; ctx.fillRect(16, -7, 7, 14);
+  ctx.restore();
+}
+
 // ---- HUD ----
 function hud() {
   $('money').textContent = '$' + short(S.money);
@@ -334,7 +414,7 @@ const petName = p => `${SIZES[p.size][0]} ${ZONES[p.z].a[p.r][1]}`.trim();
 function showCard(c) {
   pending = c;
   const id = ++rolling, card = $('card'), sheet = card.firstElementChild, dice = $('cDice'), letters = BOWS[S.bow][2];
-  $('cEm').textContent = ZONES[c.z].a[c.r][0];
+  $('cEm').innerHTML = icon(c.z, c.r);
   $('cName').textContent = petName(c);
   $('cRar').textContent = RARITY[c.r].n; $('cRar').style.color = RARITY[c.r].c;
   card.style.setProperty('--rc', RARITY[c.r].c);
@@ -409,7 +489,7 @@ function render() {
     $('ptitle').textContent = `🏡 Pen ${S.pets.length}/${slots()}`;
     $('pbody').innerHTML = S.pets.length
       ? S.pets.map((p, i) => [p, i]).sort((a, b) => b[0].inc - a[0].inc).map(([p, i]) =>
-          row(ZONES[p.z].a[p.r][0], petName(p), `<span style="color:${RARITY[p.r].c}">${RARITY[p.r].n}</span> · $${short(p.inc)}/s`, `Sell $${short(p.inc * 10)}`, 'sell' + i)).join('')
+          row(icon(p.z, p.r), petName(p), `<span style="color:${RARITY[p.r].c}">${RARITY[p.r].n}</span> · $${short(p.inc)}/s`, `Sell $${short(p.inc * 10)}`, 'sell' + i)).join('')
       : '<p>No animals yet. Tap an animal on the field to shoot it.</p>';
   }
 }
