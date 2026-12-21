@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 let M = null; // procedural models (models.js); simple placeholders if it fails to load
-try { M = await import('./models.js?v=9'); } catch (e) { console.warn('models.js failed to load', e); }
+try { M = await import('./models.js?v=10'); } catch (e) { console.warn('models.js failed to load', e); }
 
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -144,24 +144,69 @@ const SKY = '#9fd8ff';
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(SKY);
-scene.fog = new THREE.Fog(SKY, 45, 120);
+scene.fog = new THREE.Fog('#cdeeff', 45, 130);
 const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 300);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 scene.add(new THREE.HemisphereLight('#ffffff', '#6b5a3a', 1.6));
-const sun = new THREE.DirectionalLight('#fff4d6', 1.8); sun.position.set(20, 40, 10); scene.add(sun);
+const sun = new THREE.DirectionalLight('#fff4d6', 1.8); sun.position.set(20, 40, 10); scene.add(sun, sun.target);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -0.0005;
+Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 120 }); sun.shadow.camera.updateProjectionMatrix();
+const castAll = o => { o.traverse(m => { if (m.isMesh) m.castShadow = true; }); return o; };
+
+// sky dome (gradient, follows the camera), sun, drifting clouds, distant mountains
+const sky = new THREE.Mesh(new THREE.SphereGeometry(250, 24, 12), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  vertexShader: 'varying vec3 vp; void main() { vp = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'varying vec3 vp; void main() { float h = normalize(vp).y; gl_FragColor = vec4(mix(vec3(0.80, 0.93, 1.0), vec3(0.22, 0.52, 0.98), smoothstep(0.0, 0.55, h)), 1.0); }',
+}));
+sky.renderOrder = -1; scene.add(sky);
+for (const [r, o] of [[14, 1], [26, 0.25]]) {
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 32), new THREE.MeshBasicMaterial({ color: '#fff6d0', transparent: true, opacity: o, fog: false, depthWrite: false }));
+  disc.position.set(80, 140, -170).setLength(230); disc.lookAt(0, 0, 0); sky.add(disc);
+}
+
+// ambient particles that change with the zone in view: pollen, fireflies, dust, leaves, snow
+const AMB_N = 180, ambPos = new Float32Array(AMB_N * 3), ambGeo = new THREE.BufferGeometry();
+ambGeo.setAttribute('position', new THREE.BufferAttribute(ambPos, 3));
+const ambMat = new THREE.PointsMaterial({ size: 0.2, color: '#fff3a0', transparent: true, opacity: 0.85, depthWrite: false });
+const amb = new THREE.Points(ambGeo, ambMat); amb.frustumCulled = false; scene.add(amb);
+const AMB = [{ c: '#fff3a0', vy: 0.25, sway: 1 }, { c: '#d9ff5a', vy: 0.15, sway: 1.6, blink: 1 }, { c: '#f0d9a0', vy: 0.05, sway: 3 }, { c: '#7dff9a', vy: -0.5, sway: 1.3 }, { c: '#ffffff', vy: -1.6, sway: 0.7 }];
+for (let i = 0; i < AMB_N; i++) ambPos.set([rnd(-20, 20), rnd(0, 9), rnd(-20, 20)], i * 3);
+function updateAmbient(dt, f) {
+  const k = clamp(Math.floor(-f.z / 40), 0, 4), A = AMB[k];
+  ambMat.color.set(A.c); ambMat.opacity = A.blink ? 0.5 + 0.45 * Math.sin(clock * 3) : 0.85;
+  for (let i = 0; i < AMB_N; i++) {
+    let x = ambPos[i * 3], y = ambPos[i * 3 + 1], z = ambPos[i * 3 + 2];
+    x += Math.sin(clock * A.sway + i) * dt * 0.6; y += A.vy * dt; z += Math.cos(clock * A.sway * 0.7 + i) * dt * 0.4;
+    if (y < 0 || y > 9 || Math.abs(x - f.x) > 20 || Math.abs(z - f.z) > 20) { x = f.x + rnd(-20, 20); z = f.z + rnd(-20, 20); y = A.vy < 0 ? 9 : rnd(0, 2); }
+    ambPos[i * 3] = x; ambPos[i * 3 + 1] = y; ambPos[i * 3 + 2] = z;
+  }
+  ambGeo.attributes.position.needsUpdate = true;
+}
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize);
 resize();
 
 const MATS = {};
 const mat = (c, basic) => MATS[c + (basic ? 'b' : '')] ||= basic ? new THREE.MeshBasicMaterial({ color: c }) : new THREE.MeshLambertMaterial({ color: c });
+const CLOUD_GEO = new THREE.IcosahedronGeometry(1, 1), clouds = [];
+for (let i = 0; i < 12; i++) {
+  const g = new THREE.Group();
+  for (let j = 0; j < 5; j++) { const m = new THREE.Mesh(CLOUD_GEO, mat('#ffffff')); m.position.set(j * 2.6 - 5 + rnd(-1, 1), rnd(-0.6, 1), rnd(-1.5, 1.5)); m.scale.setScalar(rnd(2.2, 4.2)); g.add(m); }
+  g.position.set(rnd(-100, 100), rnd(34, 50), rnd(-230, 60)); scene.add(g); clouds.push(g);
+}
+for (let i = 0; i < 26; i++) {
+  const h = rnd(22, 48), m = new THREE.Mesh(new THREE.ConeGeometry(rnd(12, 22), h, 5), mat(i % 2 ? '#7f93ad' : '#6f86a3'));
+  m.position.set((i % 2 ? 1 : -1) * rnd(42, 75), h / 2 - 2, rnd(-240, 50)); m.rotation.y = rnd(0, 6); scene.add(m);
+  if (h > 34) { const cap = new THREE.Mesh(new THREE.ConeGeometry(m.geometry.parameters.radius * 0.35, h * 0.35, 5), mat('#f4f8ff')); cap.position.y = h * 0.33; cap.rotation.y = m.rotation.y; m.add(cap); }
+}
 function box(w, h, d, color, x, y, z) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color)); m.position.set(x, y, z); scene.add(m); return m;
 }
 function plane(w, d, color, x, z, y = 0) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(color)); m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); scene.add(m); return m;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(color)); m.receiveShadow = true; m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); scene.add(m); return m;
 }
 function label(text, color = '#fff', scale = 1) {
   const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 512; c.height = 128;
@@ -198,7 +243,7 @@ function decorate(k) { // scenery is only built for zones you can see
   decorated.add(k);
   for (let i = 0; i < 14; i++) {
     const d = M.makeDeco(k, i % 3), x = (Math.random() < 0.5 ? -1 : 1) * rnd(4, 18), z = rnd(-k * ZW - 2, -(k + 1) * ZW + 2);
-    d.position.set(x, 0, z); d.rotation.y = rnd(0, 6.3); scene.add(d);
+    d.position.set(x, 0, z); d.rotation.y = rnd(0, 6.3); scene.add(castAll(d));
   }
 }
 
@@ -229,7 +274,7 @@ const dummy = M ? M.makeDummy() : (() => {
   const g = new THREE.Group(), t = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.15, 20), mat('#e33'));
   t.rotation.x = Math.PI / 2; t.position.y = 1.3; g.add(t); g.userData = { radius: 0.6, hit() {}, update() {} }; return g;
 })();
-dummy.position.copy(DUMMY_POS); scene.add(dummy);
+dummy.position.copy(DUMMY_POS); scene.add(castAll(dummy));
 const dummySign = label('🎯 TRAIN RANGE', '#ffb27a', 0.6); dummySign.position.set(DUMMY_POS.x, 2.6, DUMMY_POS.z); scene.add(dummySign);
 colliders.push({ x: DUMMY_POS.x, z: DUMMY_POS.z, r: 0.6 });
 
@@ -238,6 +283,15 @@ let cover = null, shownReach = -1;
 function placeCover() {
   const r = reach();
   if (r === shownReach) return;
+  if (shownReach >= 0 && r > shownReach) { // a new zone just unlocked: the wall explodes
+    const z0 = -(shownReach + 1) * ZW;
+    for (let i = 0; i < 70; i++) {
+      const m = new THREE.Mesh(DEBRIS_GEO, mat(i % 5 ? '#1d232b' : '#ffd84d')); m.position.set(rnd(-20, 20), rnd(0, 14), z0 - rnd(0, 2)); scene.add(m);
+      parts.push({ m, v: new THREE.Vector3(rnd(-4, 4), rnd(2, 9), rnd(-8, 1)), life: rnd(1.5, 2.6) });
+    }
+    burst(new THREE.Vector3(0, 6, z0), '#ffd84d', 40, 8); shake = 0.5;
+    toast(`🔓 NEW ZONE UNLOCKED: ${ZONES[r].n}!`, '#7dff9a'); SFX.rare(); SFX.lucky();
+  }
   shownReach = r;
   for (let k = 0; k <= r; k++) decorate(k);
   if (cover) scene.remove(cover);
@@ -268,14 +322,16 @@ function animalModel(z, r, scale = 1, mut = 0) {
     o.userData = { radius: 0.45, height: 1.2, update() {} };
   }
   applyMut(o, mut);
-  o.scale.setScalar(scale);
+  castAll(o); o.scale.setScalar(scale);
   if (r >= 3) { // glowing ring under epic/legendary animals
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 28), new THREE.MeshBasicMaterial({ color: RARITY[r].c, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; o.add(ring); o.userData.ring = ring;
   }
   return o;
 }
+const BEAM_GEO = new THREE.CylinderGeometry(0.7, 0.7, 60, 16, 1, true);
 function animate(o, dt, speed) {
+  if (o.userData.beam) o.userData.beam.material.opacity = 0.22 + 0.14 * Math.sin(clock * 4);
   o.userData.update?.(dt, speed);
   if (o.userData.ring) o.userData.ring.rotation.z += dt;
   if (o.userData.rainbow) o.userData.rainbow.forEach((m, i) => { m.color.setHSL((clock * 0.3 + i * 0.07) % 1, 0.8, 0.6); m.emissive.setHSL((clock * 0.3 + i * 0.07) % 1, 0.9, 0.2); });
@@ -296,7 +352,7 @@ function float3(pos, txt, color = '#fff', big = false) {
   const el = document.createElement('div'); el.className = 'float' + (big ? ' big' : ''); el.textContent = txt; el.style.color = color;
   $('floats').appendChild(el); floats.push({ el, p: pos.clone(), t: 0 });
 }
-const PG = new THREE.BoxGeometry(0.09, 0.09, 0.09);
+const PG = new THREE.BoxGeometry(0.09, 0.09, 0.09), DEBRIS_GEO = new THREE.BoxGeometry(0.6, 0.6, 0.6);
 function burst(pos, color, n = 20, sp = 4) {
   for (let i = 0; i < n; i++) {
     const m = new THREE.Mesh(PG, mat(color, true)); m.position.copy(pos); scene.add(m);
@@ -308,6 +364,10 @@ function burst(pos, color, n = 20, sp = 4) {
 const zoneBounds = k => ({ z1: -(k + 1) * ZW + 3, z2: -k * ZW - 3 });
 function spawnAnimal(k, quiet) {
   const r = pickRarity(), o = animalModel(k, r), b = zoneBounds(k);
+  if (r >= 3) {
+    const beam = new THREE.Mesh(BEAM_GEO, new THREE.MeshBasicMaterial({ color: RARITY[r].c, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    beam.position.y = 30; beam.scale.x = beam.scale.z = r === 4 ? 1 : 0.55; o.add(beam); o.userData.beam = beam;
+  }
   const a = { k, r, o, x: rnd(-16, 16), z: rnd(b.z1, b.z2), tx: 0, tz: 0, speed: 0, base: rnd(1.2, 2.2), wait: rnd(0, 2), life: rnd(45, 120), heading: rnd(0, 6.3) };
   a.tx = a.x; a.tz = a.z;
   o.position.set(a.x, 0, a.z); scene.add(o); animals.push(a);
@@ -360,7 +420,7 @@ const hero = M?.makePlayer ? M.makePlayer() : (() => {
   b.position.y = 0.85; g.add(b); m.position.set(0, 1.4, 0.6); g.add(m);
   g.userData = { play() {}, update() {}, setBowColor() {}, muzzle: m }; return g;
 })();
-hero.position.copy(PLATFORM); hero.rotation.y = Math.PI; hero.visible = false; scene.add(hero);
+hero.position.copy(PLATFORM); hero.rotation.y = Math.PI; hero.visible = false; scene.add(castAll(hero));
 hero.userData.play?.('hidden');
 
 // cinematic camera: while `cine` is set the camera follows cineCam instead of the normal view
@@ -549,7 +609,7 @@ function syncPen() {
   penPets.forEach(p => scene.remove(p.o));
   penPets = S.pets.map(p => {
     const o = animalModel(p.z, p.r, SIZES[p.size][2] * 0.8, p.mut || 0);
-    const q = { o, x: rnd(PEN.x1 + 1.5, PEN.x2 - 1.5), z: rnd(PEN.z1 + 1.5, PEN.z2 - 1.5), tx: 0, tz: 0, wait: rnd(0, 3), heading: rnd(0, 6.3) };
+    const q = { o, p, coinT: rnd(2, 6), x: rnd(PEN.x1 + 1.5, PEN.x2 - 1.5), z: rnd(PEN.z1 + 1.5, PEN.z2 - 1.5), tx: 0, tz: 0, wait: rnd(0, 3), heading: rnd(0, 6.3) };
     q.tx = q.x; q.tz = q.z; o.position.set(q.x, 0, q.z); scene.add(o); return q;
   });
 }
@@ -564,6 +624,10 @@ function updatePen(dt) {
       const want = Math.atan2(dx, dz); q.heading += Math.atan2(Math.sin(want - q.heading), Math.cos(want - q.heading)) * Math.min(1, dt * 4);
     }
     q.o.position.set(q.x, 0, q.z); q.o.rotation.y = q.heading; animate(q.o, dt, sp);
+    if ((q.coinT -= dt) <= 0) { // visual only: income already ticks continuously
+      q.coinT = rnd(4, 8); const top = new THREE.Vector3(q.x, (q.o.userData.height || 1) * q.o.scale.x + 0.4, q.z);
+      float3(top, `🪙 +$${short(q.p.inc * 6)}`, '#ffd84d'); burst(top, '#ffd84d', 6, 1.5);
+    }
   }
 }
 syncPen();
@@ -618,6 +682,11 @@ function updateCamera(dt) {
   if (cine?.snap || (mode === 'walk' && !cine && smoothT <= 0)) { camera.position.copy(tgt.position); camera.quaternion.copy(tgt.quaternion); }
   else { const k = 1 - Math.exp(-dt * 5); camera.position.lerp(tgt.position, k); camera.quaternion.slerp(tgt.quaternion, k); }
   smoothT -= dt;
+  const f = cine?.pos || (cine || shot ? hero.position : mode === 'range' ? new THREE.Vector3(camX, 0, rangeZ()) : new THREE.Vector3(P.x - Math.sin(P.yaw) * 8, 0, P.z - Math.cos(P.yaw) * 8));
+  sun.target.position.copy(f); sun.position.set(f.x + 20, 40, f.z + 10);
+  sky.position.copy(camera.position);
+  for (const c of clouds) { c.position.x += dt * 1.5; if (c.position.x > 110) c.position.x = -110; }
+  updateAmbient(dt, f);
   if (shake > 0) camera.position.add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(shake * 0.25));
 }
 
