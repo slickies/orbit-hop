@@ -1,4 +1,4 @@
-# Orbit Hop
+# Arrow Safari
 
 One-tap mobile browser game. Tap to flip your orbit direction, grab gems, dodge meteors.
 
