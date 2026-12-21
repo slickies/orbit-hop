@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 let M = null; // procedural models (models.js); simple placeholders if it fails to load
-try { M = await import('./models.js?v=17'); } catch (e) { console.warn('models.js failed to load', e); }
+try { M = await import('./models.js?v=18'); } catch (e) { console.warn('models.js failed to load', e); }
 
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -402,11 +402,12 @@ const padRing = new THREE.Mesh(new THREE.RingGeometry(1.6, 1.85, 32), mat('#ffff
 padRing.rotation.x = -Math.PI / 2; padRing.position.set(PLATFORM.x, 0.05, PLATFORM.z); scene.add(padRing);
 const padSign = label('🏹 SHOOTING ZONE', '#ffd84d', 0.7); padSign.position.set(PLATFORM.x, 2.2, PLATFORM.z); scene.add(padSign);
 // training dummy
-const dummy = M ? M.makeDummy() : (() => {
+let dummy = M ? M.makeDummy(S.dummy) : (() => {
   const g = new THREE.Group(), t = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.15, 20), mat('#e33'));
   t.rotation.x = Math.PI / 2; t.position.y = 1.3; g.add(t); g.userData = { radius: 0.6, hit() {}, update() {} }; return g;
 })();
 dummy.position.copy(DUMMY_POS); scene.add(castAll(dummy));
+function rebuildDummy() { if (!M) return; scene.remove(dummy); dummy = M.makeDummy(S.dummy); dummy.position.copy(DUMMY_POS); scene.add(castAll(dummy)); }
 const dummySign = label('🎯 TRAIN RANGE', '#ffb27a', 0.6); dummySign.position.set(DUMMY_POS.x, 2.6, DUMMY_POS.z); scene.add(dummySign);
 colliders.push({ x: DUMMY_POS.x, z: DUMMY_POS.z, r: 0.6 });
 
@@ -751,6 +752,7 @@ function updateShot(dt) {
 // ---- egg: grows with the size roll, wobbles, hatches; mutations get their own effects ----
 const EGG_TOP = new THREE.SphereGeometry(0.5, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), EGG_BOT = new THREE.SphereGeometry(0.5, 18, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
 function makeEgg(r) {
+  if (M?.makeEgg) return M.makeEgg(r);
   const g = new THREE.Group(), inner = new THREE.Group(); inner.scale.set(1, 1.3, 1); inner.position.y = 0.65; g.add(inner);
   const top = new THREE.Mesh(EGG_TOP, mat('#fff6e0')), bot = new THREE.Mesh(EGG_BOT, mat('#fff6e0')); inner.add(top, bot);
   for (let i = 0; i < 7; i++) { // rarity-coloured spots
@@ -1320,6 +1322,7 @@ $('pbody').onclick = e => {
     if (S.money < next[1]) { e.target.textContent = 'Need $' + short(next[1] - S.money); e.target.classList.add('no'); return; }
     S.money -= next[1]; S[act]++; SFX.coin(); SFX.rare();
     if (act === 'bow') equipBow();
+    if (act === 'dummy') rebuildDummy();
   }
   save(); render();
 };

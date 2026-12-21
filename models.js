@@ -420,30 +420,310 @@ export function makeDeco(zone, i) {
   return root;
 }
 
-export function makeDummy() {
-  const root = group();
-  const target = group(root, 0, 1.21, 0);
+// Shell, foot, crack, accent. The camera can start on either side of a catch.
+const eggColors = [
+  [0xfff4d5, 0xc9d1dc, 0x57536b, 0x7b879f],
+  [0x72e449, 0x247a49, 0x1b6439, 0xdafa59],
+  [0x328cff, 0x1836a1, 0xa8faff, 0x8deaff],
+  [0x8423db, 0x371274, 0xff81fa, 0xff54de],
+  [0xffb620, 0xa64715, 0xfff597, 0xe32242],
+];
+const eggCache = new Map();
+const orbit = part.bind(null, new THREE.TorusGeometry(.5, .016, 5, 32));
+
+// Revolve a profile around the crack pivot. Both halves share the same eight teeth.
+function shell(parent, color, profile) {
+  const geometry = new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 16);
+  const points = geometry.attributes.position;
+  for (let i = 0; i < points.count; i++) {
+    if (!profile[i % profile.length][2]) continue;
+    const tooth = Math.floor(i / profile.length) % 2 ? .064 : -.064;
+    points.setY(i, points.getY(i) + tooth / parent.scale.y);
+  }
+  return part(geometry, parent, color, 0, 0, 0, 1, 1, 1);
+}
+
+export function makeEgg(rarity) {
+  if (!eggCache.has(rarity)) {
+    const [body, base, seam, accent] = eggColors[rarity];
+    const upper = group(), lower = group();
+    upper.scale.y = [1, .84, .78, .81, .78][rarity];
+    const lit = rarity >= 3 ? new THREE.MeshStandardMaterial({ vertexColors: true, emissive: seam, emissiveIntensity: .85 }) : null;
+    const trim = rarity >= 3 ? gold : accent;
+    shell(lower, base, [[0,-.59],[.19,-.59],[.31,-.535],[.414,-.42],[.46,-.31]]);
+    shell(lower, body, [[.46,-.31],[.49,-.19],[.5,-.016,1]]);
+    shell(upper, body, [[.5,.016,1],[.48,.19],[.438,.33],[.37,.47],[.28,.58],[.17,.66],[.08,.69],[0,.70]]);
+    for (const [half, sign] of [[lower,-1],[upper,1]]) {
+      const rim = [[.5,.016*sign,1],[.493,0,1],[.461,0,1]];
+      if (sign > 0) rim.reverse();
+      const edge = shell(half, seam, rim);
+      if (lit) edge.name = 'glow';
+      // A recessed lining keeps the shell hollow when the lid flips over.
+      const lining = [[.461,0,1],[.422,.256*sign],[.31,.42*sign],[0,.52*sign]];
+      shell(half, base, sign < 0 ? lining : lining.reverse());
+    }
+    if (rarity >= 2) {
+      shell(lower, rarity === 2 ? white : gold, [[.448,-.354],[.47,-.315],[.475,-.276],[.467,-.27]]);
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4, up = group(upper), low = group(lower);
+      up.rotation.y = a;
+      low.rotation.y = a + Math.PI / 8;
+      if (rarity === 0) {
+        const y = i % 2 ? .38 : .22;
+        bead(up, accent, 0, y, i % 2 ? .411 : .47, .152, .18, .055).rotation.x = -.4;
+        dot(up, base, .105, y + .097, i % 2 ? .336 : .418, .075, .082, .05).rotation.x = -.45;
+        bead(low, i % 2 ? base : accent, 0, -.185, .48, .104, .112, .04);
+      } else if (rarity === 1) {
+        const petal = group(up, 0, .455, .388);
+        petal.rotation.x = -.57;
+        jewel(petal, i % 2 ? accent : leaf, 0, 0, 0, .245, .47, .118);
+        jewel(low, accent, 0, -.29, .46, .24, .354, .1).rotation.x = .35;
+        dot(up, white, 0, .172, .482, .073, .073, .044);
+      } else {
+        const mount = group(up, 0, i % 2 ? .375 : .295, i % 2 ? .423 : .458);
+        mount.rotation.x = -.405;
+        if (rarity === 3 && i % 2) {
+          for (const angle of [0, Math.PI / 2]) jewel(mount, ice, 0, 0, .012, .064, .176, .06).rotation.z = angle;
+        } else {
+          jewel(mount, rarity === 2 ? white : gold, 0, 0, 0, .262, .345, .105);
+          const gem = jewel(mount, accent, 0, 0, .045, .185, .25, .107);
+          if (rarity === 3) gem.name = 'glow';
+        }
+        jewel(low, trim, 0, -.27, .466, .20, .29, .097).rotation.x = .3;
+        jewel(low, rarity === 4 ? accent : white, 0, -.254, .503, .088, .134, .053).rotation.x = .3;
+      }
+    }
+    if (rarity === 1) {
+      for (const s of sides) {
+        const sprout = bead(upper, s > 0 ? leaf : accent, s*.116, .737, 0, .375, .132, .194);
+        sprout.rotation.z = s * (s > 0 ? .69 : .36);
+      }
+    } else if (rarity === 2) {
+      for (let i = 0; i < 6; i++) {
+        const tip = group(upper);
+        tip.rotation.y = i * Math.PI / 3;
+        jewel(tip, ice, 0, .641, .177, .166, .314, .16).rotation.x = .44;
+      }
+      jewel(upper, accent, 0, .723, 0, .285, .422, .285);
+    } else if (rarity === 3) {
+      orbit(upper, gold, 0, .578, 0, 1.098, 1.098, 1.098).rotation.set(Math.PI / 2, .28, 0);
+      jewel(upper, ice, .528, .73, 0, .112, .185, .112).name = 'glow';
+      jewel(upper, accent, 0, .735, 0, .237, .318, .237).name = 'glow';
+    } else if (rarity === 4) {
+      band(upper, gold, 0, .62, 0, .566, .142, .566);
+      band(upper, base, 0, .639, 0, .576, .051, .576);
+      for (let i = 0; i < 8; i++) {
+        const crown = group(upper);
+        crown.rotation.y = i * Math.PI / 4;
+        jewel(crown, gold, 0, .734, .228, .292, .372, .152).rotation.x = .18;
+        jewel(crown, accent, 0, .734, .303, .089, .136, .054);
+        dot(crown, cream, 0, .904, .258, .068, .068, .068).name = 'glow';
+      }
+    }
+    const template = group();
+    template.add(bakeParts(upper, undefined, lit), bakeParts(lower, undefined, lit));
+    eggCache.set(rarity, template);
+  }
+  const g = eggCache.get(rarity).clone();
+  const [top, bot] = g.children;
+  top.position.y = bot.position.y = .59;
+  return { g, top, bot };
+}
+
+// Tunic, pedestal, trim, face.
+const dummyColors = [
+  [0xf4ab33, wood, 0xffda65, 0xffcd73],
+  [0xb87348, 0x753b2a, 0xf3bd7e, 0xe29b62],
+  [0xb45929, 0x7d301e, 0xef9844, 0xf4bb74],
+  [0x667995, 0x364058, 0xc0d6ee, 0xf2c58a],
+  [0xc52338, 0x821d37, gold, 0xffd789],
+  [0x58328c, 0x302544, 0xb853ff, 0xffcb9b],
+  [0x29235b, 0x171535, gold, 0xffdb9f],
+];
+
+export function makeDummy(tier = 0) {
+  const [coat, base, trim, face] = dummyColors[tier];
+  const stand = group(), figure = group();
+  const armor = tier >= 3;
+  const gem = tier === 6 ? ice : tier === 5 ? 0xff75ff : red;
+  const lit = tier >= 5 ? new THREE.MeshStandardMaterial({ vertexColors: true, emissive: gem, emissiveIntensity: .75 }) : null;
+
+  // The stand stays planted when the torso rocks back.
+  box(stand, base, 0, .185, 0, tier === 3 ? .714 : .95, .29, .62);
+  box(stand, armor ? trim : timber, 0, .36, 0, 1, .085, .68);
+  box(stand, base, 0, .444, 0, .413, .092, .408);
+  box(stand, tier < 3 ? wood : base, 0, .655, 0, .212, .36, .212);
+  band(stand, trim, 0, .504, 0, .342, .058, .342);
+  box(stand, base, 0, .768, 0, .334, .097, .334);
+  box(stand, trim, 0, .711, 0, .284, .043, .284);
   for (const s of sides) {
-    soft(root, wood, s * 0.28, 0.59, -0.12, 0.12, 1.2, 0.15).rotation.z = s * 0.22;
-    soft(root, timber, s * 0.4, 0.055, 0, 0.18, 0.11, 0.76);
+    box(stand, tier === 4 ? gold : base, s*.389, .065, 0, .266, .13, .765);
+    for (const z of sides) {
+      band(stand, armor ? trim : timber, s*.394, .416, z*.236, .119, .042, .119);
+    }
+    if (tier < 3) {
+      box(stand, brown, s*.398, .21, .315, .121, .265, .046);
+      band(stand, 0xb4b3b3, s*.398, .245, .346, .077, .04, .077).rotation.x = Math.PI / 2;
+    } else if (tier === 3) {
+      box(stand, coat, s*.348, .243, 0, .138, .303, .658).rotation.z = -s*.681;
+      band(stand, trim, s*.397, .07, .385, .084, .037, .084).rotation.x = Math.PI/2;
+    } else {
+      box(stand, coat, s*.388, .219, 0, .134, .18, .695);
+      box(stand, trim, s*.388, .284, .35, .138, .047, .042);
+    }
   }
-  box(root, timber, 0, 0.49, -0.12, 0.78, 0.11, 0.11);
-  for (const [j, color] of [wood, white, red, white, red, white, red].entries()) {
-    const diameter = j ? 1.12 - (j - 1) * 0.19 : 1.2;
-    part(disk, target, color, 0, 0, j * 0.009, diameter, 0.16, diameter).rotation.x = Math.PI / 2;
+  if (tier === 0) {
+    box(stand, timber, 0, .183, .31, .674, .036, .024);
+  } else if (tier === 1) {
+    for (const s of sides) box(stand, timber, 0, .189, .33+s*.008, .697, .064, .052).rotation.z = s*.336;
+  } else if (tier === 2) {
+    for (let i=-2; i<=2; i++) box(stand, coat, i*.13, .181, .314, .119, .248, .038);
+  } else if (tier === 6) {
+    const badge = group(stand, 0, .19, .342);
+    badge.rotation.set(-Math.PI/2, Math.PI/2, 0, 'YXZ');
+    star(badge, 0, 0, .186, ice);
+    for (const s of sides) {
+      box(stand, 0x6956df, s*.233, .182, .316, .202, .058, .036);
+      jewel(stand, gold, s*.4, .408, .157, .125, .228, .148);
+    }
+  } else {
+    box(stand, coat, 0, .195, .31, .623, .236, .042);
+    box(stand, trim, 0, .202, .346, .24, .24, .058).rotation.z = Math.PI/4;
+    jewel(stand, gem, 0, .202, .386, .222, .222, .119).name = lit ? 'glow' : '';
+    if (tier === 4) {
+      box(stand, gold, 0, .084, .353, .382, .06, .068);
+      for (const s of sides) {
+        jewel(stand, gold, s*.164, .201, .351, .102, .303, .079).rotation.z = -s*.519;
+        box(stand, gold, s*.385, .199, 0, .071, .212, .712);
+      }
+    }
   }
-  for (let j=0;j<12;j++) {
-    const a = j*Math.PI/6;
-    bead(target, gold,.576*Math.sin(a),.576*Math.cos(a),.081,.038,.038,.028);
+
+  box(figure, base, 0, -.307, 0, .564, .156, .37);
+  box(figure, trim, 0, -.252, 0, .622, .105, .411);
+  soft(figure, coat, 0, .04, 0, .741, .604, .436);
+  box(figure, base, 0, .188, 0, 1.246, .173, .205);
+  box(figure, tier < 3 ? red : trim, 0, .364, 0, .544, .094, .461);
+  soft(figure, face, 0, .573, .018, .5, .424, .438);
+  for (const s of sides) {
+    for (const angle of sides) {
+      box(figure, ink, s*.103, .592, .239, .036, .134, .024).rotation.z = angle*.765;
+    }
+    box(figure, ink, s*.124, .49, .238, .092, .021, .018).rotation.z = s*.36;
+    box(figure, coat, s*.469, .179, 0, .252, .243, .281);
+    box(figure, tier === 0 ? brown : trim, s*.56, .179, 0, .051, .262, .304);
+    if (armor) {
+      box(figure, base, s*.272, .606, -.032, .086, .433, .443);
+      box(figure, trim, s*.271, .631, .205, .064, .356, .066);
+      box(figure, coat, s*.455, .303, 0, .342, .136, .377).rotation.z = -s*.176;
+      box(figure, trim, s*.464, .236, 0, .358, .055, .403).rotation.z = -s*.176;
+      band(figure, trim, s*.476, .371, 0, .108, .056, .108);
+      band(figure, trim, s*.509, .295, .197, .068, .036, .068).rotation.x = Math.PI/2;
+    }
   }
-  part(disk, target, gold, 0,0,.14,.084,.017,.084).rotation.x = Math.PI/2;
-  let elapsed = 0.45;
-  root.userData.radius = 0.6;
-  root.userData.height = 1.81;
+  box(figure, ink, 0, .475, .239, .182, .02, .02);
+  for (let i=-2; i<=2; i++) box(figure, ink, i*.053, .479, .242, .014, .063, .02).rotation.z = .19;
+
+  if (tier === 0) {
+    for (let i=-2; i<=2; i++) {
+      box(figure, i%2 ? trim : coat, i*.052, .838, 0, .057, .254, .121).rotation.z = -i*.261;
+      for (const s of sides) {
+        box(figure, i%2 ? coat : trim, s*.598, .18 + i*.054, .067, .144, .045, .157).rotation.z = s*i*.26;
+      }
+    }
+    band(figure, brown, 0, .798, 0, .245, .073, .223);
+    for (let i = 0; i < 12; i++) {
+      const tuft = group(figure, 0, .816, 0);
+      tuft.rotation.y = i*Math.PI/6;
+      box(tuft, i%2 ? trim : coat, 0, -.053, .185, .149, .065, .286).rotation.x = .463;
+    }
+  } else if (tier === 1) {
+    for (const s of sides) {
+      box(figure, coat, s*.258, .763, 0, .167, .23, .297).rotation.z = s*.633;
+      box(figure, trim, s*.503, .178, 0, .038, .262, .298);
+      for (let i=0;i<4;i++) box(figure, brown, s*.198, .526+i*.055, .236, .052, .014, .022).rotation.z = .37;
+    }
+    box(figure, red, .107, .731, .228, .172, .114, .043).rotation.z = -.18;
+    for (const s of sides) box(figure, cream, .11+s*.05, .678-s*.009, .253, .014, .039, .01);
+  } else if (tier === 2) {
+    for (const s of sides) {
+      box(figure, trim, s*.619, .18, 0, .065, .181, .211);
+      box(figure, coat, s*.223, .57, 0, .062, .388, .451);
+      box(figure, leaf, s*.372, .312, .022, .21, .084, .343).rotation.z = -s*.28;
+      box(figure, base, s*.471, .179, .137, .099, .098, .035).rotation.z = Math.PI/4;
+      box(figure, timber, s*.471, .179, .157, .051, .051, .03).rotation.z = Math.PI/4;
+    }
+    box(figure, base, 0, .795, 0, .626, .09, .57);
+    box(figure, coat, 0, .864, 0, .449, .068, .388);
+    for (const s of sides) jewel(figure, s>0 ? leaf : 0x96df3b, s*.09, .938, 0, .142, .314, .109).rotation.z = -s*.928;
+  } else {
+    box(figure, base, 0, .602, -.194, .535, .387, .084);
+    box(figure, coat, 0, .78, -.016, .597, .146, .489);
+    box(figure, trim, 0, .728, .027, .646, .074, .507);
+    if (tier === 3) {
+      box(figure, base, 0, .792, .231, .487, .108, .062);
+      for (let i=-2;i<=2;i++) box(figure, trim, i*.097, .801, .269, .046, .139, .037);
+      box(figure, red, 0, .941, .008, .133, .21, .314).rotation.x = .41;
+      box(figure, 0xac1939, 0, .952, -.22, .138, .169, .301).rotation.x = -.585;
+    } else if (tier === 4) {
+      for (const s of sides) {
+        box(figure, coat, s*.427, .05, -.172, .223, .667, .163).rotation.z = s*.21;
+        box(figure, cream, s*.489, -.257, -.169, .25, .113, .177).rotation.z = s*.21;
+        box(figure, cream, s*.432, .369, 0, .286, .094, .334).rotation.z = -s*.176;
+      }
+      for (let i=-2; i<=2; i++) {
+        jewel(figure, gold, i*.133, .87, .167, .202, i ? .258 : .364, .196).rotation.z = -i*.233;
+      }
+      jewel(figure, red, 0, .834, .268, .139, .192, .084);
+    } else if (tier === 5) {
+      for (let i=-2; i<=2; i++) {
+        const h = .551 - Math.abs(i)*.089;
+        jewel(figure, i%2 ? 0x872dff : 0xda6aff, i*.129, .804, -.044, .212, h, .255).rotation.z = -i*.353;
+      }
+      for (const s of sides) {
+        for (let i=0;i<2;i++) {
+          const c = i ? 0x8c44ff : 0xf17eff;
+          jewel(figure, c, s*(.424+i*.114), .399, 0, .183, .346-i*.125, .219).rotation.z = -s*.437;
+          jewel(stand, c, s*(.366+i*.098), .385, .241, .147, .336-i*.105, .179).rotation.z = -s*.225;
+        }
+      }
+      jewel(figure, gem, 0, .77, .292, .13, .176, .099).name = 'glow';
+    } else {
+      orbit(figure, gold, 0, .657, -.239, .927, .927, .927);
+      for (let i=0;i<7;i++) {
+        const angle = (i-3)*.492;
+        jewel(figure, gem, Math.sin(angle)*.463, .657+Math.cos(angle)*.463, -.239, .081, .149, .093).name = 'glow';
+      }
+      for (const s of sides) {
+        for (let i=0;i<3;i++) {
+          box(figure, i%2 ? 0x5859df : 0x8987ff, s*(.482+i*.045), .394-i*.09, -.056, .101, .365-i*.055, .15).rotation.z = -s*.62;
+        }
+        box(figure, 0x5347b4, s*.451, -.015, -.105, .181, .458, .128);
+        jewel(figure, gem, s*.46, .092, .163, .106, .191, .082).name = 'glow';
+      }
+      const crest = group(figure, 0, .845, .282);
+      crest.rotation.set(-Math.PI/2, Math.PI/2, 0, 'YXZ');
+      star(crest, 0, 0, .191, cream);
+    }
+  }
+
+  const target = group(figure, 0, 0, .245);
+  for (const [i, color] of [base, trim, red, white, red, white, red].entries()) {
+    const diameter = [.81, .772, .718, .576, .436, .294, .157][i];
+    part(disk, target, color, 0, 0, i ? .04+i*.014 : 0, diameter, i ? .026 : .103, diameter).rotation.x = Math.PI/2;
+  }
+  const metal = color => color === gold || (tier === 3 && color === trim);
+  const root = bakeParts(stand, metal, lit), body = bakeParts(figure, metal, lit);
+  body.position.y = 1.2;
+  root.add(body);
+  let elapsed = .45;
+  root.userData.radius = .6;
+  root.userData.height = new THREE.Box3().setFromObject(root, true).max.y;
   root.userData.hit = () => { elapsed = 0; };
   root.userData.update = dt => {
-    elapsed = Math.min(0.45, elapsed + dt);
-    target.rotation.x = -0.32 * Math.sin(elapsed * 36) * (1 - elapsed / 0.45) ** 2;
+    elapsed = Math.min(.45, elapsed + dt);
+    body.rotation.x = -.32 * Math.sin(elapsed * 36) * (1 - elapsed / .45) ** 2;
   };
   return root;
 }
@@ -615,35 +895,6 @@ export function makePlayer() {
   return root;
 }
 
-if (globalThis.__MODELS_SELFTEST === true) {
-  const player = makePlayer();
-  const { bowMount, arrowMount, muzzle } = player.userData;
-  if (arrowMount.parent !== bowMount || muzzle.parent !== arrowMount || muzzle.position.z !== .75) {
-    throw new Error('Invalid player equipment mounts');
-  }
-  for (const name of ['hidden', 'equip', 'ready', 'draw', 'release']) {
-    player.userData.play(name);
-    for (let i = 0; i < 80; i++) player.userData.update(0.016);
-    if (!Number.isFinite(player.userData.muzzle.getWorldPosition(new THREE.Vector3()).length())) throw new Error(name);
-  }
-  const dummy = makeDummy();
-  dummy.userData.hit();
-  const models = [dummy, makeFence(5)];
-  for (let zone = 0; zone < 5; zone++) {
-    for (let rarity = 0; rarity < 5; rarity++) {
-      const animal = makeAnimal(zone, rarity);
-      const { radius, height } = animal.userData;
-      if (![radius, height].every(n => Number.isFinite(n) && n > 0)) throw new Error(animal.name);
-      models.push(animal);
-    }
-    for (let i = 0; i < 3; i++) models.push(makeDeco(zone, i));
-  }
-  for (const model of models) {
-    model.userData.update(0.016, 1.5);
-    model.userData.update(0.016, 0);
-  }
-}
-
 // Limb, grip, trim, shaft, feather, point. Limb profiles give Z at equal Y intervals.
 const archery = [
   [0x855030, 0xd8af79, 0x55301f, 0x97603b, 0x999497, 0x746d70, [0, .012, -.023, -.032, -.094, -.15]],
@@ -667,40 +918,45 @@ const metalGear = new THREE.MeshStandardMaterial({ vertexColors: true, roughness
 const litGear = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
 
 // Bake fixed parts once, keeping separate batches only for lighting and animation.
+function bakeParts(parts, isMetal = color => color === gold, lit = litGear) {
+  const batches = new Map();
+  parts.updateMatrixWorld();
+  parts.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    const color = mesh.material.color.getHex();
+    const name = mesh.name || (isMetal(color) ? 'metal' : '');
+    if (!batches.has(name)) batches.set(name, { positions: [], colors: [] });
+    const { positions, colors } = batches.get(name);
+    const { index, attributes } = mesh.geometry;
+    const point = new THREE.Vector3();
+    for (let i = 0; i < (index || attributes.position).count; i++) {
+      point.fromBufferAttribute(attributes.position, index ? index.getX(i) : i).applyMatrix4(mesh.matrixWorld);
+      positions.push(point.x, point.y, point.z);
+      mesh.material.color.toArray(colors, colors.length);
+    }
+  });
+  const template = group();
+  for (const [name, { positions, colors }] of batches) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, name === 'metal' ? metalGear : name ? lit : solidGear);
+    if (name !== 'metal') mesh.name = name;
+    template.add(mesh);
+  }
+  return template;
+}
+
 function equipment(tier, arrow) {
   const key = tier * 2 + Number(arrow);
   if (!gearCache.has(key)) {
-    const parts = group(), batches = new Map();
+    const parts = group();
     if (arrow) buildArrow(parts, tier);
     else buildBow(parts, tier);
-    parts.updateMatrixWorld();
-    parts.traverse(mesh => {
-      if (!mesh.isMesh) return;
-      const color = mesh.material.color.getHex();
-      const metal = color === gold || (tier >= 3 && (color === archery[tier][2] || color === archery[tier][5])) ||
-        (arrow && color === archery[tier][5]) || (tier === 9 && color === archery[tier][0]);
-      const name = mesh.name || (metal ? 'metal' : '');
-      if (!batches.has(name)) batches.set(name, { positions: [], colors: [] });
-      const { positions, colors } = batches.get(name);
-      const { index, attributes } = mesh.geometry;
-      const point = new THREE.Vector3();
-      for (let i = 0; i < (index || attributes.position).count; i++) {
-        point.fromBufferAttribute(attributes.position, index ? index.getX(i) : i).applyMatrix4(mesh.matrixWorld);
-        positions.push(point.x, point.y, point.z);
-        mesh.material.color.toArray(colors, colors.length);
-      }
-    });
-    const template = group();
-    for (const [name, { positions, colors }] of batches) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      geometry.computeVertexNormals();
-      const mesh = new THREE.Mesh(geometry, name === 'metal' ? metalGear : name ? litGear : solidGear);
-      if (name !== 'metal') mesh.name = name;
-      template.add(mesh);
-    }
-    gearCache.set(key, template);
+    const isMetal = color => color === gold || (tier >= 3 && (color === archery[tier][2] || color === archery[tier][5])) ||
+      (arrow && color === archery[tier][5]) || (tier === 9 && color === archery[tier][0]);
+    gearCache.set(key, bakeParts(parts, isMetal));
   }
   const root = gearCache.get(key).clone();
   const lights = root.children.filter(mesh => mesh.name);
@@ -909,19 +1165,65 @@ function buildArrow(root, tier) {
 }
 
 if (globalThis.__MODELS_SELFTEST === true) {
+  const player = makePlayer();
+  const { bowMount, arrowMount, muzzle } = player.userData;
+  if (arrowMount.parent !== bowMount || muzzle.parent !== arrowMount || muzzle.position.z !== .75) {
+    throw new Error('Invalid player equipment mounts');
+  }
+  for (const name of ['hidden', 'equip', 'ready', 'draw', 'release']) {
+    player.userData.play(name);
+    for (let i = 0; i < 80; i++) player.userData.update(0.016);
+    if (!Number.isFinite(player.userData.muzzle.getWorldPosition(new THREE.Vector3()).length())) throw new Error(name);
+  }
+  function checkBudget(model, limit) {
+    let triangles = 0;
+    model.traverse(({ geometry }) => {
+      if (geometry) triangles += (geometry.index || geometry.attributes.position).count / 3;
+    });
+    if (triangles > limit) throw new Error(`Triangle budget exceeded: ${triangles} > ${limit}`);
+  }
+  for (const rarity of eggColors.keys()) {
+    const { g, top, bot } = makeEgg(rarity);
+    const bounds = new THREE.Box3().setFromObject(g, true);
+    if (top === bot || top.parent !== g || bot.parent !== g || !top.position.equals(bot.position) ||
+        Math.abs(bounds.min.y) > .001 || Math.abs(bounds.max.y - 1.3) > .05 || bounds.max.x - bounds.min.x > 1.2) {
+      throw new Error(`Egg alignment for rarity ${rarity}`);
+    }
+    checkBudget(g, 2500);
+  }
+  const models = [makeFence(5)];
+  for (const tier of dummyColors.keys()) {
+    const dummy = makeDummy(tier);
+    const bounds = new THREE.Box3().setFromObject(dummy, true);
+    if (Math.abs(bounds.min.y) > .001 || bounds.max.y !== dummy.userData.height || bounds.max.x > .7 || bounds.min.x < -.7) {
+      throw new Error(`Dummy bounds for tier ${tier}`);
+    }
+    dummy.userData.hit();
+    checkBudget(dummy, 3500);
+    models.push(dummy);
+  }
+  for (let zone = 0; zone < 5; zone++) {
+    for (let rarity = 0; rarity < 5; rarity++) {
+      const animal = makeAnimal(zone, rarity);
+      const { radius, height } = animal.userData;
+      if (![radius, height].every(n => Number.isFinite(n) && n > 0)) throw new Error(animal.name);
+      models.push(animal);
+    }
+    for (let i = 0; i < 3; i++) models.push(makeDeco(zone, i));
+  }
+  for (const model of models) {
+    model.userData.update(0.016, 1.5);
+    model.userData.update(0.016, 0);
+  }
   for (let tier = 0; tier < archery.length; tier++) {
     const bow = makeBow(tier), arrow = makeArrow(tier);
     const string = bow.children.at(-1);
     if (string.position.z !== bow.userData.tipZ || string.scale.y !== 2 * bow.userData.tipY) {
       throw new Error(`String alignment for tier ${tier}`);
     }
-    for (const model of [bow, arrow]) {
-      model.userData.tick?.(1);
-      let triangles = 0;
-      model.traverse(({ geometry }) => {
-        if (geometry) triangles += (geometry.index || geometry.attributes.position).count / 3;
-      });
-      if (triangles > (model === bow ? 1500 : 400)) throw new Error(`Triangle budget for tier ${tier}`);
-    }
+    bow.userData.tick?.(1);
+    arrow.userData.tick?.(1);
+    checkBudget(bow, 1500);
+    checkBudget(arrow, 400);
   }
 }
