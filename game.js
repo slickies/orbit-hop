@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 let M = null; // procedural models (models.js); simple placeholders if it fails to load
-try { M = await import('./models.js?v=8'); } catch (e) { console.warn('models.js failed to load', e); }
+try { M = await import('./models.js?v=9'); } catch (e) { console.warn('models.js failed to load', e); }
 
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -283,7 +283,7 @@ function animate(o, dt, speed) {
 
 // ---- state ----
 const P = { x: 0, z: 9, yaw: 0, pitch: -0.05 }; // yaw 0 looks toward -z (the range)
-let mode = 'walk', camT = 0, armed = true, rangeV = 0, shot = null, select = null;
+let mode = 'walk', camX = 0, smoothT = 0, cine = null, emitters = [], armed = true, rangeV = 0, shot = null, select = null;
 let animals = [], arrows = [], parts = [], floats = [], followers = [], penPets = [];
 let spawnT = ZONES.map(() => 0), cool = 0, shake = 0, hitStop = 0, caught = null, bowKick = 0, ready = 1, raise = 1;
 let x2 = 0, x2T = 15, x2On = 0, held = false, msgT = 0, toastT = 0, clock = 0;
@@ -340,11 +340,11 @@ function updateAnimals(dt) {
   }
 }
 
-// ---- range shooting: tap an animal, the arrow arcs onto it ----
+// ---- range view: drag to look around; the animal nearest the centre reticle is aimed; 🏹 shoots ----
 const selRing = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.35, 32), new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide, transparent: true, opacity: 0.9 }));
 selRing.rotation.x = -Math.PI / 2; selRing.visible = false; scene.add(selRing);
-function pickAnimal(px, py) {
-  let best = null, bd = 60;
+function pickAnimal(px, py, maxD = 60) {
+  let best = null, bd = maxD;
   for (const a of animals) {
     const v = new THREE.Vector3(a.x, (a.o.userData.height || 1) / 2, a.z).project(camera);
     if (v.z > 1) continue;
@@ -353,26 +353,117 @@ function pickAnimal(px, py) {
   }
   return best;
 }
-function shootAt(a) {
-  if (shot || hitStop > 0 || paused()) return;
-  select = { a, t: 0 };
-  // launch from just below the bottom of the screen, like the bow at the bottom of the view
-  const from = new THREE.Vector3(0, -1.2, 0.5).unproject(camera).sub(camera.position).normalize().multiplyScalar(6).add(camera.position);
-  const o = arrowMesh(); o.position.copy(from); scene.add(o);
-  shot = { a, o, from, t: -0.3 }; // first 0.3s: draw the bow
-  SFX.draw();
+
+// the archer standing in the shooting zone (seen in the cinematics)
+const hero = M?.makePlayer ? M.makePlayer() : (() => {
+  const g = new THREE.Group(), b = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1, 4, 8), mat('#6b8f3a')), m = new THREE.Object3D();
+  b.position.y = 0.85; g.add(b); m.position.set(0, 1.4, 0.6); g.add(m);
+  g.userData = { play() {}, update() {}, setBowColor() {}, muzzle: m }; return g;
+})();
+hero.position.copy(PLATFORM); hero.rotation.y = Math.PI; hero.visible = false; scene.add(hero);
+hero.userData.play?.('hidden');
+
+// cinematic camera: while `cine` is set the camera follows cineCam instead of the normal view
+const cineCam = new THREE.Camera();
+const up = new THREE.Vector3(0, 1, 0);
+function heroLook(fwd, back, side, height) { // over-the-shoulder spot behind the hero
+  const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+  return hero.position.clone().addScaledVector(fwd, -back).addScaledVector(right, side).setY(height);
+}
+function startShot() {
+  const a = select?.a;
+  if (cine || shot || paused()) return;
+  if (!a) return msg('Aim the reticle at an animal');
+  shot = { a, t: 0, phase: 'draw' };
+  cine = { kind: 'shot', t: 0 };
+  hero.rotation.y = Math.atan2(a.x - hero.position.x, a.z - hero.position.z);
+  hero.userData.play?.('draw'); SFX.draw();
+  document.body.classList.add('cine');
 }
 function updateShot(dt) {
   if (!shot) return;
-  const was = shot.t;
-  shot.t += dt / (shot.t < 0 ? 1 : 0.55);
-  if (was < 0 && shot.t >= 0) { SFX.shoot(); bowKick = 1; ready = 0; }
-  const a = shot.a, h = (a.o.userData.height || 1) * a.o.scale.x * 0.55, to = new THREE.Vector3(a.x, h, a.z), t = Math.max(0, shot.t);
-  const p = shot.from.clone().lerp(to, t); p.y += Math.sin(Math.PI * t) * 4;
-  const next = shot.from.clone().lerp(to, Math.min(1, t + 0.02)); next.y += Math.sin(Math.PI * Math.min(1, t + 0.02)) * 4;
-  shot.o.position.copy(p); if (next.distanceTo(p) > 1e-4) shot.o.lookAt(next);
-  shot.o.visible = shot.t >= 0;
-  if (shot.t >= 1) { scene.remove(shot.o); shot = null; hitAnimal(a); }
+  const a = shot.a, to = new THREE.Vector3(a.x, (a.o.userData.height || 1) * a.o.scale.x * 0.55, a.z);
+  shot.t += dt;
+  if (shot.phase === 'draw') { // close-up over the shoulder while the bow is drawn
+    const fwd = to.clone().sub(hero.position).setY(0).normalize();
+    cineCam.position.copy(heroLook(fwd, 2.2 - shot.t * 0.6, 0.75, 1.9)); cineCam.lookAt(to);
+    if (shot.t > 0.75) {
+      hero.userData.play?.('release'); SFX.shoot(); bowKick = 1;
+      const from = new THREE.Vector3(); hero.userData.muzzle.getWorldPosition(from);
+      shot.o = arrowMesh(); shot.o.position.copy(from); scene.add(shot.o);
+      Object.assign(shot, { from, t: 0, phase: 'fly', dur: clamp(from.distanceTo(to) / 16, 1, 2.6) });
+      burst(from, '#fff4c0', 12, 2);
+      cine.snap = true;
+    }
+    return;
+  }
+  const arc = Math.min(6, shot.from.distanceTo(to) * 0.12);
+  const at = u => shot.from.clone().lerp(to, u).addScaledVector(up, Math.sin(Math.PI * u) * arc);
+  const t = Math.min(1, shot.t / shot.dur), p = at(t), n = at(Math.min(1, t + 0.02)), dir = n.clone().sub(p).normalize();
+  shot.o.position.copy(p); if (n.distanceTo(p) > 1e-4) shot.o.lookAt(n);
+  // chase camera riding behind the arrow
+  cineCam.position.copy(p).addScaledVector(dir, -2.4).addScaledVector(up, 0.6); cineCam.lookAt(p.clone().addScaledVector(dir, 4));
+  if (Math.random() < 0.6) burst(p, '#fff4c0', 1, 0.3);
+  if (t >= 1) { scene.remove(shot.o); shot = null; cine.snap = false; hitAnimal(a); }
+}
+
+// ---- egg: grows with the size roll, wobbles, hatches; mutations get their own effects ----
+const EGG_TOP = new THREE.SphereGeometry(0.5, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), EGG_BOT = new THREE.SphereGeometry(0.5, 18, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
+function makeEgg(r) {
+  const g = new THREE.Group(), inner = new THREE.Group(); inner.scale.set(1, 1.3, 1); inner.position.y = 0.65; g.add(inner);
+  const top = new THREE.Mesh(EGG_TOP, mat('#fff6e0')), bot = new THREE.Mesh(EGG_BOT, mat('#fff6e0')); inner.add(top, bot);
+  for (let i = 0; i < 7; i++) { // rarity-coloured spots
+    const sp = new THREE.Mesh(PG, mat(RARITY[r].c)), th = rnd(0, 6.3), ph = rnd(0.5, 2.6);
+    sp.scale.setScalar(1.4); sp.position.set(Math.sin(ph) * Math.cos(th) * 0.49, Math.cos(ph) * 0.49, Math.sin(ph) * Math.sin(th) * 0.49);
+    (ph < Math.PI / 2 ? top : bot).add(sp); sp.position.y -= 0;
+  }
+  return { g, top, bot };
+}
+function mutFx(pos, mut, dur = 3.5) { if (mut) emitters.push({ pos: pos.clone(), mut, t: dur }); }
+function updateEmitters(dt) {
+  for (const e of [...emitters]) {
+    if ((e.t -= dt) <= 0) { emitters = emitters.filter(x => x !== e); continue; }
+    for (let i = 0; i < 3; i++) {
+      const a = rnd(0, 6.3), r = rnd(0.3, 1.1), c = e.mut === 3 ? `hsl(${(Math.floor(clock * 6) * 30 + i * 120) % 360}, 90%, 60%)`
+        : e.mut === 4 ? (Math.random() < 0.5 ? '#9b5cff' : '#ffffff') : MUTS[e.mut][2];
+      const m = new THREE.Mesh(PG, mat(c, true)); m.position.set(e.pos.x + Math.cos(a) * r, e.pos.y + rnd(0, 0.4), e.pos.z + Math.sin(a) * r); scene.add(m);
+      const v = e.mut === 2 ? new THREE.Vector3(0, rnd(1.5, 3), 0) // radioactive: bubbling column
+        : e.mut === 3 ? new THREE.Vector3(Math.cos(a) * 3, rnd(2, 4), Math.sin(a) * 3) // rainbow: spiralling fountain
+        : e.mut === 4 ? new THREE.Vector3(-Math.sin(a) * 2, rnd(0.5, 1.5), Math.cos(a) * 2) // cosmic: swirl
+        : new THREE.Vector3(rnd(-0.5, 0.5), rnd(1, 2.5), rnd(-0.5, 0.5)); // golden sparkles
+      parts.push({ m, v, life: rnd(0.6, 1.2), float: e.mut === 2 || e.mut === 4 });
+    }
+  }
+}
+function updateCine(dt) {
+  if (!cine) return;
+  cine.t += dt;
+  if (cine.kind === 'equip') { // hero pulls the bow off their back, camera circles in front
+    const ang = 0.7 - cine.t * 0.6;
+    cineCam.position.set(hero.position.x + Math.sin(ang) * 2.6, 1.5, hero.position.z - Math.cos(ang) * 2.6);
+    cineCam.lookAt(hero.position.x, 1.15, hero.position.z);
+    if (!cine.fx && cine.t > 0.95) {
+      cine.fx = true; SFX.x2(); shake = 0.15;
+      for (let i = 0; i < 28; i++) { const a = i / 28 * 6.3, m = new THREE.Mesh(PG, mat('#ffd84d', true)); m.position.set(PLATFORM.x + Math.cos(a) * 1.7, 0.2, PLATFORM.z + Math.sin(a) * 1.7); scene.add(m); parts.push({ m, v: new THREE.Vector3(Math.cos(a) * 2, 3, Math.sin(a) * 2), life: 0.9 }); }
+      float3(hero.position.clone().setY(2.3), 'READY!', '#ffd84d', true);
+    }
+    if (cine.t > 1.8) { cine = null; smoothT = 1; document.body.classList.remove('cine'); hero.userData.play?.('ready'); msg('Drag to look around · 🏹 to shoot'); }
+  } else if (cine.kind === 'egg' && cine.egg) {
+    const eg = cine.egg, k = 1 - Math.exp(-dt * 10);
+    eg.g.scale.setScalar(eg.g.scale.x + (cine.scale - eg.g.scale.x) * k);
+    eg.g.rotation.z = Math.sin(cine.t * 38) * cine.shake * 0.22;
+    if (eg.open) { // shell halves fly apart
+      eg.top.position.y += dt * 3; eg.top.rotation.x += dt * 4; eg.bot.position.y -= dt * 0.6;
+      eg.top.scale.multiplyScalar(1 - dt * 1.5); eg.bot.scale.multiplyScalar(1 - dt * 1.5);
+    }
+    if (cine.model) {
+      const s = cine.model.userData.finalScale; cine.model.scale.setScalar(cine.model.scale.x + (s - cine.model.scale.x) * k);
+      cine.model.rotation.y += dt * 0.8; animate(cine.model, dt, 0);
+    }
+    const sz = cine.scale, dist = 2.6 + sz * 1.4, ang = cine.t * 0.25;
+    cineCam.position.set(cine.pos.x + Math.sin(ang) * dist, 1.1 + sz * 0.9, cine.pos.z + Math.cos(ang) * dist);
+    cineCam.lookAt(cine.pos.x, 0.55 * sz + 0.2, cine.pos.z);
+  }
 }
 
 // ---- training arrows (walk mode, shoot button) ----
@@ -385,7 +476,8 @@ function arrowMesh() { // points along +z, nock at z=0
   return g;
 }
 function fire() {
-  if (mode !== 'walk' || cool > 0 || paused() || hitStop > 0) return;
+  if (mode === 'range') return startShot();
+  if (cool > 0 || paused() || hitStop > 0) return;
   cool = 0.5; ready = 0; bowKick = 1;
   const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
   const pos = camera.position.clone().addScaledVector(dir, 0.6); pos.y -= 0.08;
@@ -424,6 +516,7 @@ function hitAnimal(a) {
   float3(p.clone().setY(1.8), 'HIT!', '#fff', true);
   SFX.hit();
   if (navigator.vibrate) navigator.vibrate(40);
+  cine = { kind: 'egg', t: 0, pos: new THREE.Vector3(a.x, 0, a.z), scale: 1, shake: 0 };
 }
 
 // ---- followers & pen ----
@@ -486,45 +579,45 @@ const nocked = arrowMesh(); nocked.rotation.y = Math.PI; bowG.add(nocked);
 function updateBow(dt) {
   limb.material = mat(BOW_COLORS[S.bow] || BOW_COLORS[0]);
   if (cool <= 0.2 && !shot) ready = Math.min(1, ready + dt * 5);
-  const drawing = shot && shot.t < 0, pull = drawing ? 0.12 + 0.12 * (shot.t + 0.3) / 0.3 : 0.12 * ready, nz = TIP_Z + pull;
+  const pull = 0.12 * ready, nz = TIP_Z + pull;
   stringGeo.attributes.position.setZ(1, nz); stringGeo.attributes.position.needsUpdate = true;
-  nocked.visible = ready > 0.05 || drawing; nocked.position.set(0, 0, nz);
+  nocked.visible = ready > 0.05; nocked.position.set(0, 0, nz);
   bowKick = Math.max(0, bowKick - dt * 6);
-  raise = Math.min(1, raise + dt * 2.5); // equip animation: bow rises into view
-  const down = (1 - raise) * 0.5;
-  if (mode === 'walk') { bowG.position.set(0.26, -0.28 - down, -0.7 + bowKick * 0.08); bowG.rotation.set(0, 0, 0.25); }
-  else { // range view: bow at the bottom centre, tilted toward the target
-    let tilt = 0;
-    if (select?.a) { const v = new THREE.Vector3(select.a.x, 0.5, select.a.z).project(camera); tilt = -clamp(v.x, -1, 1) * 0.6; }
-    bowG.position.set(0, -0.42 - down, -0.75 + bowKick * 0.08); bowG.rotation.set(0.5, 0, tilt);
-  }
+  raise = Math.min(1, raise + dt * 2.5); // bow rises back into view after leaving the range
+  bowG.visible = mode === 'walk';
+  bowG.position.set(0.26, -0.28 - (1 - raise) * 0.5, -0.7 + bowKick * 0.08); bowG.rotation.set(0, 0, 0.25);
 }
 
 // ---- modes: walk <-> range view ----
 function enterRange() {
-  mode = 'range'; armed = false; raise = 0; held = false; joyEnd();
-  document.body.classList.add('range');
-  SFX.draw(); msg('Touch an animal to aim, let go to shoot');
+  mode = 'range'; armed = false; held = false; joyEnd(); select = null; camX = 0;
+  document.body.classList.add('range', 'cine');
+  hero.visible = true; hero.position.copy(PLATFORM); hero.rotation.y = Math.PI;
+  hero.userData.setBowColor?.(BOW_COLORS[S.bow]); hero.userData.play?.('equip');
+  cine = { kind: 'equip', t: 0 };
+  SFX.draw();
 }
 function leaveRange() {
-  if (shot) return;
-  mode = 'walk'; raise = 0; select = null;
+  if (cine || shot) return;
+  mode = 'walk'; raise = 0; select = null; smoothT = 0.8;
+  hero.visible = false; hero.userData.play?.('hidden');
   P.z = PLATFORM.z + 2.6; P.yaw = 0; P.pitch = -0.05;
   document.body.classList.remove('range');
 }
 $('leave').onclick = leaveRange;
 const fpObj = new THREE.Object3D(), rangeObj = new THREE.Camera(); // a Camera so lookAt() aims its -z like the real camera
 fpObj.rotation.order = 'YXZ';
-function rangeZ() { return -8 - rangeV * Math.max(0, (reach() + 1) * ZW - 16); }
+const rangeSpan = () => Math.max(1, (reach() + 1) * ZW - 16);
+function rangeZ() { return -8 - rangeV * (rangeSpan() - 1); }
 function updateCamera(dt) {
   const bob = mode === 'walk' && joy && Math.hypot(joy.x, joy.y) > 0.1 ? Math.sin(clock * 10) * 0.04 : 0;
   fpObj.position.set(P.x, 1.6 + bob, P.z); fpObj.rotation.set(P.pitch, P.yaw, 0);
   const rz = rangeZ();
-  rangeObj.position.set(0, 12, rz + 12); rangeObj.lookAt(0, 0, rz);
-  camT = clamp(camT + (mode === 'range' ? dt : -dt) * 1.4, 0, 1);
-  const e = camT * camT * (3 - 2 * camT);
-  camera.position.lerpVectors(fpObj.position, rangeObj.position, e);
-  camera.quaternion.slerpQuaternions(fpObj.quaternion, rangeObj.quaternion, e);
+  rangeObj.position.set(camX, 12, rz + 12); rangeObj.lookAt(camX, 0, rz);
+  const tgt = cine ? cineCam : mode === 'range' ? rangeObj : fpObj;
+  if (cine?.snap || (mode === 'walk' && !cine && smoothT <= 0)) { camera.position.copy(tgt.position); camera.quaternion.copy(tgt.quaternion); }
+  else { const k = 1 - Math.exp(-dt * 5); camera.position.lerp(tgt.position, k); camera.quaternion.slerp(tgt.quaternion, k); }
+  smoothT -= dt;
   if (shake > 0) camera.position.add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(shake * 0.25));
 }
 
@@ -550,21 +643,23 @@ joyEl.addEventListener('pointerup', e => { if (joy?.id === e.pointerId) joyEnd()
 joyEl.addEventListener('pointercancel', e => { if (joy?.id === e.pointerId) joyEnd(); });
 
 const cv = $('c');
+let pan = null;
 cv.addEventListener('pointerdown', e => {
-  if (mode === 'range') { if (camT > 0.9 && !shot && !paused()) { aimId = e.pointerId; try { cv.setPointerCapture(e.pointerId); } catch (err) {} aimAt(e); } return; }
-  if (!look) { look = { id: e.pointerId, x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); }
+  if (mode === 'range') { if (!cine && !pan) { pan = { id: e.pointerId, x: e.clientX, y: e.clientY }; try { cv.setPointerCapture(e.pointerId); } catch (err) {} } return; }
+  if (!look) { look = { id: e.pointerId, x: e.clientX, y: e.clientY }; try { cv.setPointerCapture(e.pointerId); } catch (err) {} }
 });
 cv.addEventListener('pointermove', e => {
-  if (e.pointerId === aimId) aimAt(e);
+  if (pan && e.pointerId === pan.id) { // the view follows your thumb around the range
+    camX = clamp(camX + (e.clientX - pan.x) * 0.05, -14, 14);
+    rangeV = clamp(rangeV - (e.clientY - pan.y) * 0.05 / rangeSpan(), 0, 1);
+    pan.x = e.clientX; pan.y = e.clientY;
+  }
   if (!look || e.pointerId !== look.id || mode !== 'walk') return;
   P.yaw -= (e.clientX - look.x) * 0.006; P.pitch = clamp(P.pitch - (e.clientY - look.y) * 0.006, -1.2, 1.2);
   look.x = e.clientX; look.y = e.clientY;
 });
-const endLook = e => { if (look && e.pointerId === look.id) look = null; };
-let aimId = null;
-function aimAt(e) { const a = pickAnimal(e.clientX, e.clientY); if (a !== select?.a) { select = a ? { a, t: 0 } : null; if (a) SFX.tick(); } }
-cv.addEventListener('pointerup', e => { endLook(e); if (e.pointerId === aimId) { aimId = null; if (select?.a && !shot) shootAt(select.a); } });
-cv.addEventListener('pointercancel', e => { endLook(e); if (e.pointerId === aimId) { aimId = null; if (!shot) select = null; } });
+const endPtr = e => { if (look && e.pointerId === look.id) look = null; if (pan && e.pointerId === pan.id) pan = null; };
+cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
 
 const shootEl = $('shoot');
 shootEl.addEventListener('pointerdown', e => { held = true; shootEl.setPointerCapture(e.pointerId); fire(); });
@@ -616,13 +711,15 @@ function update(dt) {
   cool -= dt; shake = Math.max(0, shake - dt);
   if (held) fire();
   if (mode === 'walk' && !paused()) updatePlayer(dt);
-  if (hitStop > 0) { if ((hitStop -= dt) <= 0) showCard(caught); }
-  else { updateAnimals(shot && shot.t >= 0 ? dt * 0.35 : dt); updateArrows(dt); updateShot(dt); } // bullet time while the arrow flies
+  if (hitStop > 0) { if ((hitStop -= dt) <= 0) catchSequence(caught); }
+  else { updateAnimals(shot ? dt * 0.2 : dt); updateArrows(dt); updateShot(dt); } // bullet time while the arrow flies
+  if (mode === 'range' && !cine) { const a = pickAnimal(innerWidth / 2, innerHeight / 2, 110); if (a !== select?.a) { select = a ? { a } : null; if (a) SFX.tick(); } }
+  updateCine(dt); updateEmitters(dt); hero.userData.update?.(dt);
   updateFollowers(dt); updatePen(dt); updateBow(dt); updateCamera(dt);
   dummy.userData.update?.(dt, 0);
   pad.material.opacity = 0.4 + Math.sin(clock * 4) * 0.15;
   const tag = $('aimTag'), ta = select?.a;
-  if (ta && mode === 'range' && hitStop <= 0) {
+  if (ta && mode === 'range' && !cine) {
     const v = new THREE.Vector3(ta.x, (ta.o.userData.height || 1) * ta.o.scale.x + 0.4, ta.z).project(camera);
     tag.style.transform = `translate(${(v.x + 1) / 2 * innerWidth}px, ${(1 - v.y) / 2 * innerHeight}px) translate(-50%, -100%)`;
     if (tag.dataset.for !== String(ta.o.id)) {
@@ -631,14 +728,14 @@ function update(dt) {
     }
     tag.hidden = false;
   } else tag.hidden = true;
-  if (select?.a) { selRing.visible = true; selRing.position.set(select.a.x, 0.06, select.a.z); selRing.rotation.z += dt * 3; } else selRing.visible = false;
+  if (select?.a && !cine) { selRing.visible = true; selRing.position.set(select.a.x, 0.06, select.a.z); selRing.rotation.z += dt * 3; } else selRing.visible = false;
 
   if (x2 > 0) x2 -= dt;
   if (x2On > 0) { if ((x2On -= dt) <= 0) $('x2').hidden = true; }
   else if (x2 <= 0 && (x2T -= dt) <= 0) { x2T = rnd(15, 25); x2On = 5; $('x2').hidden = false; }
 
   for (const p of [...parts]) {
-    p.v.y -= 9 * dt; p.m.position.addScaledVector(p.v, dt); p.m.scale.setScalar(Math.max(0.01, p.life));
+    p.v.y -= (p.float ? 0 : 9) * dt; p.m.position.addScaledVector(p.v, dt); p.m.scale.setScalar(Math.max(0.01, p.life));
     if ((p.life -= dt) <= 0) { scene.remove(p.m); parts = parts.filter(x => x !== p); }
   }
   for (const f of [...floats]) {
@@ -674,80 +771,83 @@ function hud(dt) {
 let pending = null, rolling = 0;
 const petName = p => `${MUTS[p.mut || 0][0]} ${SIZES[p.size][0]} ${ZONES[p.z].a[p.r]}`.replace(/\s+/g, ' ').trim();
 const icon = (z, r) => `<img class="icon" src="assets/animals/z${z}r${r}.svg" alt="">`;
-function showCard(c) {
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function catchSequence(c) {
   pending = c;
-  const id = ++rolling, card = $('card'), sheet = card.firstElementChild, dice = $('cDice'), letters = BOWS[S.bow][2];
+  const id = ++rolling, alive = () => id === rolling, card = $('card'), sheet = card.firstElementChild, dice = $('cDice'), letters = BOWS[S.bow][2];
   held = false;
-  $('cEm').innerHTML = icon(c.z, c.r);
-  $('cName').textContent = ZONES[c.z].a[c.r];
+  const egg = makeEgg(c.r); egg.g.position.copy(cine.pos); scene.add(egg.g); cine.egg = egg;
+  $('cName').textContent = `🥚 ${ZONES[c.z].a[c.r]} egg`;
   $('cRar').textContent = RARITY[c.r].n; $('cRar').style.color = RARITY[c.r].c;
   card.style.setProperty('--rc', RARITY[c.r].c);
   card.classList.toggle('rare', c.r >= 2 || c.size >= 2 || c.mut > 0);
-  $('cTotal').textContent = ''; $('cMut').innerHTML = '';
-  $('cInc').textContent = '$?/s';
-  $('cKeep').disabled = $('cSell').disabled = true;
-  $('cKeep').textContent = 'Keep'; $('cSell').textContent = 'Sell';
+  $('cTotal').textContent = ''; $('cMut').innerHTML = ''; $('cInc').textContent = '';
+  $('cKeep').disabled = $('cSell').disabled = true; $('cKeep').textContent = 'Keep'; $('cSell').textContent = 'Sell';
   dice.innerHTML = c.rolls.map(() => '<span class="die">🎲</span>').join('');
   card.hidden = false;
   sheet.style.animation = 'none'; void sheet.offsetWidth; sheet.style.animation = '';
+  burst(cine.pos.clone().setY(0.6), '#ffffff', 16, 3); SFX.good();
+  await sleep(500); if (!alive()) return;
 
-  let i = 0;
-  const later = (f, ms) => setTimeout(() => { if (id === rolling) f(); }, ms);
-  const step = () => {
-    if (i >= c.rolls.length) return total();
+  for (let i = 0; i < c.rolls.length; i++) { // each luck die spins then lands
     const el = dice.children[i];
-    let n = 0;
-    const spin = setInterval(() => {
-      if (id !== rolling) return clearInterval(spin);
-      el.textContent = 'x' + (1 + Math.floor(Math.random() * 40) / 10); SFX.tick();
-      if (++n < 7) return;
-      clearInterval(spin);
-      const m = c.rolls[i], lucky = m === DICE[letters[i]], good = !lucky && m > 1;
-      el.textContent = `x${+m.toFixed(3)}`;
-      el.className = 'die ' + (lucky ? 'lucky' : good ? 'good' : 'dull');
-      el.dataset.tag = lucky ? 'LUCKY!' : good ? 'GOOD' : '';
-      lucky ? SFX.lucky() : good ? SFX.good() : SFX.tick();
-      i++; later(step, 220);
-    }, 55);
-  };
-  const total = () => {
-    $('cTotal').textContent = `🎲 TOTAL LUCK x${+c.luck.toFixed(2)}`;
-    SFX.good();
-    later(() => { // size roll
-      const sz = SIZES[c.size][0];
-      $('cMut').innerHTML = `<span class="tag">${sz ? `📏 ${sz} x${SIZES[c.size][1]}` : '📏 Normal size'}</span>`;
-      sz ? SFX.lucky() : SFX.tick();
-      later(() => { // mutation roll
-        const mu = MUTS[c.mut];
-        $('cMut').innerHTML += mu[0] ? ` <span class="tag mut" style="--mc:${mu[2] === 'rainbow' ? '#ff5ec4' : mu[2]}">🧬 ${mu[0]} x${mu[1]}</span>` : ' <span class="tag">🧬 No mutation</span>';
-        mu[0] ? SFX.rare() : SFX.tick();
-        $('cName').textContent = petName(c);
-        later(reveal, 400);
-      }, 500);
-    }, 450);
-  };
-  const reveal = () => {
-    const t0 = performance.now();
-    const up = now => {
-      if (id !== rolling) return;
-      const k = Math.min(1, (now - t0) / 600);
-      $('cInc').textContent = `$${short(c.inc * k)}/s`;
-      if (k < 1) return requestAnimationFrame(up);
-      SFX.coin();
-      const full = S.pets.length + followers.length >= slots();
-      $('cKeep').textContent = full ? 'Pen full' : 'Keep → lead to pen';
-      $('cKeep').disabled = full; $('cSell').disabled = false;
-      $('cSell').textContent = `Sell $${short(c.inc * 10)}`;
-    };
-    requestAnimationFrame(up);
-  };
-  step();
+    for (let n = 0; n < 7; n++) { el.textContent = 'x' + (1 + Math.floor(Math.random() * 40) / 10); SFX.tick(); await sleep(55); if (!alive()) return; }
+    const m = c.rolls[i], lucky = m === DICE[letters[i]], good = !lucky && m > 1;
+    el.textContent = `x${+m.toFixed(3)}`; el.className = 'die ' + (lucky ? 'lucky' : good ? 'good' : 'dull');
+    el.dataset.tag = lucky ? 'LUCKY!' : good ? 'GOOD' : '';
+    lucky ? SFX.lucky() : good ? SFX.good() : SFX.tick();
+    await sleep(220); if (!alive()) return;
+  }
+  $('cTotal').textContent = `🎲 TOTAL LUCK x${+c.luck.toFixed(2)}`; SFX.good();
+  await sleep(450); if (!alive()) return;
+
+  // the egg grows once per size step
+  for (let s = 1; s <= c.size; s++) {
+    cine.scale = SIZES[s][2]; shake = 0.15; SFX.lucky();
+    burst(cine.pos.clone().setY(0.7 * cine.scale), '#ffd84d', 14, 3);
+    $('cMut').innerHTML = `<span class="tag">📏 ${SIZES[s][0]}! x${SIZES[s][1]}</span>`;
+    await sleep(550); if (!alive()) return;
+  }
+  if (!c.size) { $('cMut').innerHTML = '<span class="tag">📏 Normal size</span>'; await sleep(300); if (!alive()) return; }
+
+  cine.shake = 1; // wobble...
+  for (let n = 0; n < 6; n++) { sfx(300 + n * 60, 0.06, 'square', 0.04); await sleep(180); if (!alive()) return; }
+  cine.shake = 0; egg.open = true; shake = 0.3; // ...and hatch
+  const f = $('flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
+  burst(cine.pos.clone().setY(0.7 * cine.scale), '#fff6e0', 24, 4); burst(cine.pos.clone().setY(0.7 * cine.scale), RARITY[c.r].c, 20, 4);
+  SFX.hit(); SFX.rare();
+  const model = animalModel(c.z, c.r, 0.01, c.mut); model.userData.finalScale = SIZES[c.size][2];
+  model.position.copy(cine.pos); scene.add(model); cine.model = model;
+  mutFx(cine.pos, c.mut);
+  const mu = MUTS[c.mut];
+  $('cMut').innerHTML += mu[0] ? ` <span class="tag mut" style="--mc:${mu[2] === 'rainbow' ? '#ff5ec4' : mu[2]}">🧬 ${mu[0]} x${mu[1]}</span>` : ' <span class="tag">🧬 No mutation</span>';
+  $('cName').textContent = petName(c);
+  await sleep(700); if (!alive()) return;
+
+  const t0 = performance.now();
+  while (true) { // count up the income
+    const k = Math.min(1, (performance.now() - t0) / 600);
+    $('cInc').textContent = `$${short(c.inc * k)}/s`;
+    if (k >= 1) break;
+    await sleep(30); if (!alive()) return;
+  }
+  SFX.coin();
+  const full = S.pets.length + followers.length >= slots();
+  $('cKeep').textContent = full ? 'Pen full' : 'Keep → lead to pen';
+  $('cKeep').disabled = full; $('cSell').disabled = false;
+  $('cSell').textContent = `Sell $${short(c.inc * 10)}`;
 }
-$('cKeep').onclick = () => { if (!pending) return; $('card').hidden = true; addFollower(pending); pending = null; select = null; SFX.coin(); };
+function endCatch() {
+  $('card').hidden = true; pending = null; select = null;
+  if (cine?.egg) scene.remove(cine.egg.g);
+  if (cine?.model) scene.remove(cine.model);
+  cine = null; document.body.classList.remove('cine'); hero.userData.play?.('ready');
+}
+$('cKeep').onclick = () => { if (!pending) return; const c = pending; endCatch(); addFollower(c); SFX.coin(); };
 $('cSell').onclick = () => {
   if (!pending) return;
   S.money += pending.inc * 10; msg(`Sold for $${short(pending.inc * 10)}`);
-  $('card').hidden = true; pending = null; select = null; SFX.coin(); save();
+  endCatch(); SFX.coin(); save();
 };
 
 // ---- panels ----
@@ -801,4 +901,4 @@ function loop(now) {
 }
 requestAnimationFrame(loop);
 if (!M) msg('3D models failed to load — using placeholders');
-window.__game = { S, P, get mode() { return mode; }, get animals() { return animals; }, get followers() { return followers; }, get shot() { return shot; }, shootAt, enterRange, leaveRange, update, camera }; // for testing
+window.__game = { S, P, get mode() { return mode; }, get cine() { return cine; }, startShot, get select() { return select; }, get animals() { return animals; }, get followers() { return followers; }, get shot() { return shot; }, enterRange, leaveRange, update, camera }; // for testing

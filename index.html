@@ -47,6 +47,7 @@
   #leave { position: fixed; left: 18px; bottom: calc(env(safe-area-inset-bottom) + 30px); padding: 14px 18px; background: #000a; border: 2px solid #fff5; border-radius: 999px; }
   .rangeOnly { display: none; }
   body.range .rangeOnly { display: block; } body.range .walkOnly { display: none; }
+  body.cine .walkOnly, body.cine .rangeOnly, body.cine #shoot, body.cine #cross, body.cine #x2 { display: none !important; }
   #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
   #flash.on { animation: flash .5s; } @keyframes flash { from { opacity: .7; } }
   #floats { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
@@ -62,7 +63,9 @@
   .row .em { font-size: 32px; width: 40px; text-align: center; }
   .row div { flex: 1; }
   .row small { display: block; color: #bbb; margin-top: 2px; }
-  #card { align-items: center; }
+  #card { background: none; pointer-events: none; align-items: flex-end; }
+  #card .sheet { pointer-events: auto; background: #1b2a20e6; margin-bottom: calc(env(safe-area-inset-bottom) + 10px); }
+  #cEm { display: none; }
   #card .sheet { border-radius: 18px; width: calc(100% - 32px); text-align: center; padding: 20px 16px; gap: 6px; }
   #card .sheet { animation: pop .35s cubic-bezier(.2, 1.6, .4, 1); position: relative; overflow: hidden; }
   @keyframes pop { from { transform: scale(.5); opacity: 0; } }
@@ -98,9 +101,9 @@
 <div id="tl" class="hud"><div id="money">$0</div><div id="income">+$0/s</div><div id="penInfo"></div><div id="bowInfo"></div></div>
 <div id="tr" class="hud"><div id="rangeLine">🎯 Range <span id="range">0</span></div><div class="bar"><i id="bar"></i></div><div id="next"></div><div id="zone"></div><div id="x2Info"></div></div>
 <div id="toast"></div><div id="msg"></div><div id="aimTag" hidden></div>
-<div id="cross" class="walkOnly"></div>
+<div id="cross"></div>
 <div id="joy" class="walkOnly"><div id="knob"></div></div>
-<button id="shoot" class="walkOnly">🏹</button>
+<button id="shoot">🏹</button>
 <button id="shopBtn" class="side walkOnly" data-open="shop">🛒</button><button id="penBtn" class="side walkOnly" data-open="pen">🏡</button>
 <button id="x2" hidden>⚡ x2 RANGE</button>
 <div id="slider" class="rangeOnly"><div id="thumb"></div></div>
@@ -118,6 +121,6 @@
   addEventListener('unhandledrejection', e => showErr(String(e.reason?.stack || e.reason)));
 </script>
 <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }</script>
-<script type="module" src="game.js?v=8"></script>
+<script type="module" src="game.js?v=9"></script>
 </body>
 </html>

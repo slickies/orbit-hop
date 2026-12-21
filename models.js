@@ -323,7 +323,140 @@ export function makeFence(length) {
   return root;
 }
 
+export function makePlayer() {
+  const root = group();
+  const spine = group(root, 0, 1.16);
+  const head = group(spine, 0, 0.25);
+  const tan = 0xe8bf80, skin = 0xbf7349, khaki = 0xd7ac59;
+  const vest = group(spine);
+  box(vest, tan, 0, -0.18, 0, 0.4, 0.51, 0.29);
+  box(vest, brown, 0, -0.42, 0, 0.45, 0.09, 0.33);
+  box(vest, gold, 0, -0.42, 0.17, 0.1, 0.07, 0.02);
+  ball(head, skin, 0, 0, 0, 0.47, 0.46, 0.45);
+  part(disk, head, khaki, 0, 0.14, 0, 0.65, 0.045, 0.63);
+  ball(head, khaki, 0, 0.17, 0, 0.49, 0.34, 0.48);
+  part(disk, head, brown, 0, 0.19, 0, 0.49, 0.053, 0.48);
+  for (const s of sides) {
+    const hip = group(root, s * 0.13, 0.73, s * 0.075);
+    box(hip, 0x485732, 0, -0.27, 0, 0.2, 0.59, 0.23);
+    box(hip, brown, 0, -0.61, 0.04, 0.22, 0.24, 0.32);
+    box(vest, 0x368044, s * 0.14, -0.15, 0, 0.18, 0.47, 0.34);
+    ball(head, ink, s * 0.09, 0, 0.206, 0.046, 0.068, 0.032);
+    ball(head, skin, s * 0.223, -0.02, 0, 0.081, 0.108, 0.08);
+  }
+  const quiver = group(spine, 0, -0.13, -0.24);
+  quiver.rotation.z = 0.52;
+  part(disk, quiver, brown, 0, 0, 0, 0.19, 0.54, 0.19);
+  part(disk, quiver, khaki, 0, 0.25, 0, 0.21, 0.06, 0.21);
+  for (const i of [-1, 0, 1]) {
+    const shaft = group(quiver, i * 0.055, 0.26);
+    shaft.rotation.z = -i * 0.14;
+    box(shaft, timber, 0, 0.11, 0, 0.02, 0.23, 0.02);
+    box(shaft, red, 0, 0.2, 0, 0.05, 0.09, 0.033);
+  }
+
+  const up = new THREE.Vector3(0, 1, 0);
+  const axis = new THREE.Vector3();
+  function span(mesh, start, end) {
+    mesh.position.lerpVectors(start, end, 0.5);
+    mesh.scale.y = axis.subVectors(end, start).length();
+    mesh.quaternion.setFromUnitVectors(up, axis.normalize());
+  }
+  function arm(s) {
+    const shoulder = group(spine, s * 0.24);
+    const elbow = group(shoulder);
+    const sleeve = box(shoulder, tan, 0, 0, 0, 0.16, 1, 0.16);
+    const forearm = box(elbow, skin, 0, 0, 0, 0.116, 1, 0.116);
+    const fist = ball(elbow, skin, 0, 0, 0, 0.146, 0.15, 0.15);
+    const origin = new THREE.Vector3(), reach = new THREE.Vector3();
+    return hand => {
+      reach.subVectors(hand, shoulder.position);
+      // Bend two equal segments outward in the plane perpendicular to the reach.
+      axis.copy(reach).normalize();
+      const bend = elbow.position.set(s, -1, -0.65);
+      bend.addScaledVector(axis, -bend.dot(axis)).setLength(Math.sqrt(Math.max(0, 0.33 ** 2 - reach.lengthSq() / 4)));
+      bend.addScaledVector(reach, 0.5);
+      fist.position.subVectors(reach, bend);
+      span(sleeve, origin, bend);
+      span(forearm, origin, fist.position);
+    };
+  }
+  const left = arm(1), right = arm(-1);
+  const bow = group(spine);
+  box(bow, brown, 0, 0, 0, 0.052, 0.2, 0.056);
+  const limbs = [];
+  const strings = [];
+  for (const s of sides) {
+    limbs.push(box(bow, wood, 0, s * 0.215, -0.03, 0.046, 0.27, 0.05));
+    limbs.at(-1).rotation.x = -s * 0.23;
+    limbs.push(box(bow, wood, 0, s * 0.445, -0.13, 0.034, 0.261, 0.04));
+    limbs.at(-1).rotation.x = -s * 0.61;
+    strings.push([box(bow, cream, 0, 0, 0, 0.009, 1, 0.009), new THREE.Vector3(0, s * 0.55, -0.205)]);
+  }
+  const finish = limbs[0].material.clone();
+  for (const limb of limbs) limb.material = finish;
+  const arrow = group(bow);
+  box(arrow, timber, 0, 0, 0.33, 0.018, 0.018, 0.66);
+  box(arrow, red, 0, 0, 0.06, 0.022, 0.057, 0.1);
+  cone(arrow, ink, 0, 0, 0.7, 0.065, 0.1, 0.065).rotation.x = Math.PI / 2;
+  root.userData.muzzle = group(arrow, 0, 0, 0.75);
+  root.userData.height = 1.75;
+  root.userData.setBowColor = hex => finish.color.set(hex);
+
+  const grip = bow.position, nock = arrow.position;
+  const palm = new THREE.Vector3(), hand = new THREE.Vector3();
+  const shoulderReach = new THREE.Vector3(-0.36, 0.32, -0.13);
+  const slung = new THREE.Vector3(-0.25, 0.13, -0.37);
+  const swing = new THREE.Vector3(-0.51, 0.25, 0.13);
+  const transfer = new THREE.Vector3(-0.035, -0.09, 0.43);
+  const ready = new THREE.Vector3(0.06, -0.21, 0.51);
+  const aimed = new THREE.Vector3(-0.16, 0.114, 0.58);
+  const smooth = THREE.MathUtils.smoothstep;
+  let state, elapsed, time = 0;
+  root.userData.update = dt => {
+    elapsed += dt;
+    time += dt;
+    const equip = state === 'hidden' ? 0 : state === 'equip' ? elapsed / 0.9 : 1;
+    const release = state === 'release' ? elapsed / 0.3 : 1;
+    const aim = state === 'draw' ? smooth(elapsed, 0, 0.4) : 1 - smooth(release, 0.28, 1);
+    const pull = state === 'draw' ? smooth(elapsed, 0.1, 0.5) : 1 - smooth(release, 0, 0.16);
+    const recoil = Math.sin(Math.PI * smooth(release, 0, 0.75));
+    spine.position.y = 1.16 + 0.008 * Math.sin(time * 2.8);
+    spine.position.z = -0.052 * aim - 0.025 * recoil;
+    vest.rotation.x = -0.14 * aim - 0.07 * recoil;
+    head.rotation.y = 0.12 * aim;
+    const take = smooth(equip, 0.23, 0.46);
+    const pass = smooth(equip, 0.46, 0.7);
+    const extend = smooth(equip, 0.7, 1);
+    grip.lerpVectors(slung, swing, take).lerp(transfer, pass).lerp(ready, extend).lerp(aimed, aim);
+    bow.rotation.z = 0.62 * (1 - take) - 1.25 * Math.sin(Math.PI * pass) - 0.18 * (extend - aim);
+    bow.rotation.x = 0.18 * (extend - aim) + 0.09 * recoil;
+    nock.set(0, 0.088, -0.205 - 0.19 * pull);
+    for (const [string, tip] of strings) span(string, tip, nock);
+    arrow.visible = equip >= 0.98 && release >= 0.96;
+    left(palm.set(0.32, -0.61, 0.08).lerp(grip, smooth(equip, 0.46, 0.7)));
+    hand.set(-0.32, -0.61, 0.08).lerp(shoulderReach, smooth(equip, 0, 0.14)).lerp(grip, smooth(equip, 0.14, 0.23));
+    palm.copy(nock).applyQuaternion(bow.quaternion).add(grip);
+    palm.x -= 0.14 * recoil;
+    palm.z -= (0.19 * (1 - pull) + 0.18 * recoil) * (1 - smooth(release, 0.35, 1));
+    right(hand.lerp(palm, extend));
+  };
+  root.userData.play = name => {
+    state = name;
+    elapsed = 0;
+    root.userData.update(0);
+  };
+  root.userData.play('hidden');
+  return root;
+}
+
 if (globalThis.__MODELS_SELFTEST === true) {
+  const player = makePlayer();
+  for (const name of ['hidden', 'equip', 'ready', 'draw', 'release']) {
+    player.userData.play(name);
+    for (let i = 0; i < 80; i++) player.userData.update(0.016);
+    if (!Number.isFinite(player.userData.muzzle.getWorldPosition(new THREE.Vector3()).length())) throw new Error(name);
+  }
   const dummy = makeDummy();
   dummy.userData.hit();
   const models = [dummy, makeFence(5)];
