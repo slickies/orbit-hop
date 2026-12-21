@@ -71,14 +71,14 @@ for (let i = 0; i < 200; i++) {
 }
 
 // ---- layout ----
-let W, H, top, bot, bandH;
+let W, H, fieldTop, bot, bandH;
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   W = innerWidth; H = innerHeight;
   cv.width = W * dpr; cv.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  top = $('hud').offsetHeight; bot = H - $('nav').offsetHeight - 80;
-  bandH = (bot - top) / ZONES.length;
+  fieldTop = $('hud').offsetHeight; bot = H - $('nav').offsetHeight - 80;
+  bandH = (bot - fieldTop) / ZONES.length;
 }
 addEventListener('resize', resize);
 resize();
