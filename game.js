@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 let M = null; // procedural models (models.js); simple placeholders if it fails to load
-try { M = await import('./models.js?v=7'); } catch (e) { console.warn('models.js failed to load', e); }
+try { M = await import('./models.js?v=8'); } catch (e) { console.warn('models.js failed to load', e); }
 
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -109,6 +109,35 @@ const SFX = {
   rare: () => [523, 659, 784, 1047, 1319].forEach((f, i) => sfx(f, 0.3, 'sine', 0.07, 0, i * 0.08)),
   x2: () => [440, 660, 880].forEach((f, i) => sfx(f, 0.12, 'square', 0.06, 0, i * 0.07)),
 };
+
+// ---- music: synthesized loops, calm in camp, intense while hunting in the range view ----
+const midi = n => 440 * 2 ** ((n - 69) / 12);
+const SONGS = { // 4 bars of 16 steps; chords as midi notes
+  camp: { bpm: 96, chords: [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]], lead: 'triangle', bass: 'sine', kick: 'x.......x.......', hat: '....x.......x...', arp: [0, 1, 2, 1], every: 2, vol: 0.035 },
+  hunt: { bpm: 136, chords: [[45, 48, 52], [45, 48, 52], [41, 45, 48], [44, 47, 50]], lead: 'sawtooth', bass: 'square', kick: 'x...x...x...x...', hat: '..x...x...x...xx', arp: [0, 2, 1, 2], every: 1, vol: 0.022 },
+};
+let noiseBuf = null, mStep = 0, mNext = 0;
+function hat(t, v) {
+  noiseBuf ||= (() => { const b = AC.createBuffer(1, AC.sampleRate * 0.05, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; })();
+  const src = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  src.buffer = noiseBuf; f.type = 'highpass'; f.frequency.value = 7000;
+  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+  src.connect(f); f.connect(g); g.connect(AC.destination); src.start(t);
+}
+function playStep(s, i, t) {
+  const st = i % 16, ch = s.chords[Math.floor(i / 16) % 4], step = 60 / s.bpm / 4, d = t - AC.currentTime;
+  if (st % (s.every === 1 ? 4 : 8) === 0) sfx(midi(ch[0] - 12), step * (s.every === 1 ? 3 : 6), s.bass, s.vol * 2.2, 0, d);
+  if (st % s.every === 0) sfx(midi(ch[s.arp[(st / s.every) % 4]] + 12), step * 1.6, s.lead, s.vol, 0, d);
+  if (s.kick[st] === 'x') sfx(150, 0.18, 'sine', s.vol * 5, 45, d);
+  if (s.hat[st] === 'x') hat(t, s.vol * 1.2);
+}
+setInterval(() => { // lookahead scheduler
+  if (!AC || AC.state !== 'running') return;
+  const s = SONGS[mode === 'range' ? 'hunt' : 'camp'];
+  if (mNext < AC.currentTime) mNext = AC.currentTime + 0.05;
+  while (mNext < AC.currentTime + 0.12) { playStep(s, mStep, mNext); mStep = (mStep + 1) % 64; mNext += 60 / s.bpm / 4; }
+}, 25);
+addEventListener('pointerdown', () => sfx(20, 0.01, 'sine', 0.0001), { once: true }); // browsers only start audio after a touch
 
 // ---- renderer ----
 const SKY = '#9fd8ff';
@@ -475,7 +504,7 @@ function updateBow(dt) {
 function enterRange() {
   mode = 'range'; armed = false; raise = 0; held = false; joyEnd();
   document.body.classList.add('range');
-  SFX.draw(); msg('Tap an animal to shoot it');
+  SFX.draw(); msg('Touch an animal to aim, let go to shoot');
 }
 function leaveRange() {
   if (shot) return;
@@ -486,12 +515,12 @@ function leaveRange() {
 $('leave').onclick = leaveRange;
 const fpObj = new THREE.Object3D(), rangeObj = new THREE.Camera(); // a Camera so lookAt() aims its -z like the real camera
 fpObj.rotation.order = 'YXZ';
-function rangeZ() { return -10 - rangeV * Math.max(0, (reach() + 1) * ZW - 26); }
+function rangeZ() { return -8 - rangeV * Math.max(0, (reach() + 1) * ZW - 16); }
 function updateCamera(dt) {
   const bob = mode === 'walk' && joy && Math.hypot(joy.x, joy.y) > 0.1 ? Math.sin(clock * 10) * 0.04 : 0;
   fpObj.position.set(P.x, 1.6 + bob, P.z); fpObj.rotation.set(P.pitch, P.yaw, 0);
   const rz = rangeZ();
-  rangeObj.position.set(0, 21, rz + 21); rangeObj.lookAt(0, 0, rz);
+  rangeObj.position.set(0, 12, rz + 12); rangeObj.lookAt(0, 0, rz);
   camT = clamp(camT + (mode === 'range' ? dt : -dt) * 1.4, 0, 1);
   const e = camT * camT * (3 - 2 * camT);
   camera.position.lerpVectors(fpObj.position, rangeObj.position, e);
@@ -522,16 +551,20 @@ joyEl.addEventListener('pointercancel', e => { if (joy?.id === e.pointerId) joyE
 
 const cv = $('c');
 cv.addEventListener('pointerdown', e => {
-  if (mode === 'range') { if (camT > 0.9) { const a = pickAnimal(e.clientX, e.clientY); if (a) shootAt(a); } return; }
+  if (mode === 'range') { if (camT > 0.9 && !shot && !paused()) { aimId = e.pointerId; try { cv.setPointerCapture(e.pointerId); } catch (err) {} aimAt(e); } return; }
   if (!look) { look = { id: e.pointerId, x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); }
 });
 cv.addEventListener('pointermove', e => {
+  if (e.pointerId === aimId) aimAt(e);
   if (!look || e.pointerId !== look.id || mode !== 'walk') return;
   P.yaw -= (e.clientX - look.x) * 0.006; P.pitch = clamp(P.pitch - (e.clientY - look.y) * 0.006, -1.2, 1.2);
   look.x = e.clientX; look.y = e.clientY;
 });
 const endLook = e => { if (look && e.pointerId === look.id) look = null; };
-cv.addEventListener('pointerup', endLook); cv.addEventListener('pointercancel', endLook);
+let aimId = null;
+function aimAt(e) { const a = pickAnimal(e.clientX, e.clientY); if (a !== select?.a) { select = a ? { a, t: 0 } : null; if (a) SFX.tick(); } }
+cv.addEventListener('pointerup', e => { endLook(e); if (e.pointerId === aimId) { aimId = null; if (select?.a && !shot) shootAt(select.a); } });
+cv.addEventListener('pointercancel', e => { endLook(e); if (e.pointerId === aimId) { aimId = null; if (!shot) select = null; } });
 
 const shootEl = $('shoot');
 shootEl.addEventListener('pointerdown', e => { held = true; shootEl.setPointerCapture(e.pointerId); fire(); });
@@ -588,6 +621,16 @@ function update(dt) {
   updateFollowers(dt); updatePen(dt); updateBow(dt); updateCamera(dt);
   dummy.userData.update?.(dt, 0);
   pad.material.opacity = 0.4 + Math.sin(clock * 4) * 0.15;
+  const tag = $('aimTag'), ta = select?.a;
+  if (ta && mode === 'range' && hitStop <= 0) {
+    const v = new THREE.Vector3(ta.x, (ta.o.userData.height || 1) * ta.o.scale.x + 0.4, ta.z).project(camera);
+    tag.style.transform = `translate(${(v.x + 1) / 2 * innerWidth}px, ${(1 - v.y) / 2 * innerHeight}px) translate(-50%, -100%)`;
+    if (tag.dataset.for !== String(ta.o.id)) {
+      tag.dataset.for = ta.o.id;
+      tag.innerHTML = `<b>${ZONES[ta.k].a[ta.r]}</b><span style="color:${RARITY[ta.r].c}">${RARITY[ta.r].n}</span><span class="cash">$${short(ZONES[ta.k].base * RARITY[ta.r].m)}/s</span>`;
+    }
+    tag.hidden = false;
+  } else tag.hidden = true;
   if (select?.a) { selRing.visible = true; selRing.position.set(select.a.x, 0.06, select.a.z); selRing.rotation.z += dt * 3; } else selRing.visible = false;
 
   if (x2 > 0) x2 -= dt;

@@ -26,6 +26,9 @@
   #toast.on { transform: translate(-50%, 0); }
   #msg { position: fixed; left: 50%; top: 62%; transform: translateX(-50%); padding: 8px 14px; border-radius: 10px; background: #000a; font-weight: 700; font-size: 14px; text-align: center; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 80vw; }
   #msg.on { opacity: 1; }
+  #aimTag { position: fixed; left: 0; top: 0; padding: 6px 10px; border-radius: 10px; background: #000c; border: 2px solid #fff6; text-align: center; font-size: 12px; line-height: 1.35; pointer-events: none; white-space: nowrap; }
+  #aimTag[hidden] { display: none; }
+  #aimTag b { display: block; font-size: 15px; } #aimTag span { display: block; font-weight: 800; } #aimTag .cash { color: #ffd84d; }
   #cross { position: fixed; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px; pointer-events: none; }
   #cross::before, #cross::after { content: ''; position: absolute; background: #fffc; box-shadow: 0 0 2px #000; }
   #cross::before { left: 8px; top: 0; width: 2px; height: 18px; } #cross::after { top: 8px; left: 0; height: 2px; width: 18px; }
@@ -94,7 +97,7 @@
 <div id="flash"></div><div id="floats"></div>
 <div id="tl" class="hud"><div id="money">$0</div><div id="income">+$0/s</div><div id="penInfo"></div><div id="bowInfo"></div></div>
 <div id="tr" class="hud"><div id="rangeLine">🎯 Range <span id="range">0</span></div><div class="bar"><i id="bar"></i></div><div id="next"></div><div id="zone"></div><div id="x2Info"></div></div>
-<div id="toast"></div><div id="msg"></div>
+<div id="toast"></div><div id="msg"></div><div id="aimTag" hidden></div>
 <div id="cross" class="walkOnly"></div>
 <div id="joy" class="walkOnly"><div id="knob"></div></div>
 <button id="shoot" class="walkOnly">🏹</button>
@@ -115,6 +118,6 @@
   addEventListener('unhandledrejection', e => showErr(String(e.reason?.stack || e.reason)));
 </script>
 <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }</script>
-<script type="module" src="game.js?v=7"></script>
+<script type="module" src="game.js?v=8"></script>
 </body>
 </html>
