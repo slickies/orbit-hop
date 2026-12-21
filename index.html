@@ -49,6 +49,20 @@
   body.range .rangeOnly { display: block; } body.range .walkOnly { display: none; }
   body.cine .walkOnly, body.cine .rangeOnly, body.cine #shoot, body.cine #cross, body.cine #x2 { display: none !important; }
   #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  #roll { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 20vh; background: radial-gradient(transparent 30%, #000b); }
+  #roll[hidden] { display: none; }
+  #roll::before, #roll::after { content: ''; position: fixed; left: 0; right: 0; height: 11vh; background: #000; animation: bars .4s ease-out; }
+  #roll::before { top: 0; } #roll::after { bottom: 0; } @keyframes bars { from { height: 0; } }
+  #rDice { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: 94vw; }
+  .rdie { width: 58px; height: 58px; border-radius: 12px; background: #fff; color: #222; font-weight: 900; font-size: 17px; display: grid; place-items: center;
+    box-shadow: 0 4px 0 #0006, 0 0 22px var(--g, #fff0); transition: transform .45s cubic-bezier(.5, -0.4, .8, .6), opacity .45s; animation: drop .35s cubic-bezier(.2, 1.6, .4, 1); }
+  @keyframes drop { from { transform: translateY(-70px) scale(.3) rotate(-120deg); opacity: 0; } }
+  .rdie.spin { animation: drop .35s cubic-bezier(.2, 1.6, .4, 1), wob .12s .35s infinite; } @keyframes wob { 50% { transform: rotate(16deg) scale(1.08); } }
+  .rdie.lucky { background: #ffd84d; --g: #ffd84d; transform: scale(1.15); } .rdie.good { background: #7dff9a; --g: #5ee06e; } .rdie.dull { opacity: .6; }
+  .rdie.merge { transform: translateX(var(--mx)) scale(.2) rotate(360deg); opacity: 0; }
+  #rTotal { margin-top: 14px; font-size: 46px; font-weight: 900; color: #ffd84d; text-shadow: 0 0 18px #ffb000, 0 3px 0 #0008; min-height: 56px; }
+  #rTotal.orb { animation: pulse .3s infinite alternate; } #rTotal.boom { animation: boom .7s cubic-bezier(.2, 1.8, .4, 1); font-size: 64px; }
+  @keyframes boom { from { transform: scale(3.5); opacity: 0; } }
   #flash.on { animation: flash .5s; } @keyframes flash { from { opacity: .7; } }
   #floats { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
   .float { position: absolute; left: 0; top: 0; font-weight: 800; font-size: 15px; text-shadow: 0 2px 3px #000; white-space: nowrap; }
@@ -97,7 +111,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="flash"></div><div id="floats"></div>
+<div id="flash"></div><div id="roll" hidden><div id="rDice"></div><div id="rTotal"></div></div><div id="floats"></div>
 <div id="tl" class="hud"><div id="money">$0</div><div id="income">+$0/s</div><div id="penInfo"></div><div id="bowInfo"></div></div>
 <div id="tr" class="hud"><div id="rangeLine">🎯 Range <span id="range">0</span></div><div class="bar"><i id="bar"></i></div><div id="next"></div><div id="zone"></div><div id="x2Info"></div></div>
 <div id="toast"></div><div id="msg"></div><div id="aimTag" hidden></div>
@@ -121,6 +135,6 @@
   addEventListener('unhandledrejection', e => showErr(String(e.reason?.stack || e.reason)));
 </script>
 <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }</script>
-<script type="module" src="game.js?v=10"></script>
+<script type="module" src="game.js?v=11"></script>
 </body>
 </html>

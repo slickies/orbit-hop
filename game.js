@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 let M = null; // procedural models (models.js); simple placeholders if it fails to load
-try { M = await import('./models.js?v=10'); } catch (e) { console.warn('models.js failed to load', e); }
+try { M = await import('./models.js?v=11'); } catch (e) { console.warn('models.js failed to load', e); }
 
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -116,7 +116,7 @@ const SONGS = { // 4 bars of 16 steps; chords as midi notes
   camp: { bpm: 96, chords: [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]], lead: 'triangle', bass: 'sine', kick: 'x.......x.......', hat: '....x.......x...', arp: [0, 1, 2, 1], every: 2, vol: 0.035 },
   hunt: { bpm: 136, chords: [[45, 48, 52], [45, 48, 52], [41, 45, 48], [44, 47, 50]], lead: 'sawtooth', bass: 'square', kick: 'x...x...x...x...', hat: '..x...x...x...xx', arp: [0, 2, 1, 2], every: 1, vol: 0.022 },
 };
-let noiseBuf = null, mStep = 0, mNext = 0;
+let noiseBuf = null, mStep = 0, mNext = 0, mRate = 1;
 function hat(t, v) {
   noiseBuf ||= (() => { const b = AC.createBuffer(1, AC.sampleRate * 0.05, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; })();
   const src = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
@@ -125,7 +125,7 @@ function hat(t, v) {
   src.connect(f); f.connect(g); g.connect(AC.destination); src.start(t);
 }
 function playStep(s, i, t) {
-  const st = i % 16, ch = s.chords[Math.floor(i / 16) % 4], step = 60 / s.bpm / 4, d = t - AC.currentTime;
+  const st = i % 16, ch = s.chords[Math.floor(i / 16) % 4].map(n => n - (mRate < 1 ? 7 : 0)), step = 60 / s.bpm / mRate / 4, d = t - AC.currentTime;
   if (st % (s.every === 1 ? 4 : 8) === 0) sfx(midi(ch[0] - 12), step * (s.every === 1 ? 3 : 6), s.bass, s.vol * 2.2, 0, d);
   if (st % s.every === 0) sfx(midi(ch[s.arp[(st / s.every) % 4]] + 12), step * 1.6, s.lead, s.vol, 0, d);
   if (s.kick[st] === 'x') sfx(150, 0.18, 'sine', s.vol * 5, 45, d);
@@ -135,7 +135,7 @@ setInterval(() => { // lookahead scheduler
   if (!AC || AC.state !== 'running') return;
   const s = SONGS[mode === 'range' ? 'hunt' : 'camp'];
   if (mNext < AC.currentTime) mNext = AC.currentTime + 0.05;
-  while (mNext < AC.currentTime + 0.12) { playStep(s, mStep, mNext); mStep = (mStep + 1) % 64; mNext += 60 / s.bpm / 4; }
+  while (mNext < AC.currentTime + 0.12) { playStep(s, mStep, mNext); mStep = (mStep + 1) % 64; mNext += 60 / s.bpm / mRate / 4; }
 }, 25);
 addEventListener('pointerdown', () => sfx(20, 0.01, 'sine', 0.0001), { once: true }); // browsers only start audio after a touch
 
@@ -443,7 +443,7 @@ function startShot() {
 function updateShot(dt) {
   if (!shot) return;
   const a = shot.a, to = new THREE.Vector3(a.x, (a.o.userData.height || 1) * a.o.scale.x * 0.55, a.z);
-  shot.t += dt;
+  shot.t += shot.slow ? dt * 0.03 : dt; shot.real = (shot.real || 0) + dt;
   if (shot.phase === 'draw') { // close-up over the shoulder while the bow is drawn
     const fwd = to.clone().sub(hero.position).setY(0).normalize();
     cineCam.position.copy(heroLook(fwd, 2.2 - shot.t * 0.6, 0.75, 1.9)); cineCam.lookAt(to);
@@ -451,7 +451,7 @@ function updateShot(dt) {
       hero.userData.play?.('release'); SFX.shoot(); bowKick = 1;
       const from = new THREE.Vector3(); hero.userData.muzzle.getWorldPosition(from);
       shot.o = arrowMesh(); shot.o.position.copy(from); scene.add(shot.o);
-      Object.assign(shot, { from, t: 0, phase: 'fly', dur: clamp(from.distanceTo(to) / 16, 1, 2.6) });
+      Object.assign(shot, { c: rollCatch(a.k, a.r), real: 0, from, t: 0, phase: 'fly', dur: clamp(from.distanceTo(to) / 16, 1, 2.6) });
       burst(from, '#fff4c0', 12, 2);
       cine.snap = true;
     }
@@ -461,10 +461,13 @@ function updateShot(dt) {
   const at = u => shot.from.clone().lerp(to, u).addScaledVector(up, Math.sin(Math.PI * u) * arc);
   const t = Math.min(1, shot.t / shot.dur), p = at(t), n = at(Math.min(1, t + 0.02)), dir = n.clone().sub(p).normalize();
   shot.o.position.copy(p); if (n.distanceTo(p) > 1e-4) shot.o.lookAt(n);
-  // chase camera riding behind the arrow
-  cineCam.position.copy(p).addScaledVector(dir, -2.4).addScaledVector(up, 0.6); cineCam.lookAt(p.clone().addScaledVector(dir, 4));
+  // camera swings from behind the arrow to a tight side-on close-up
+  const k = clamp(shot.real / 0.5, 0, 1), side = new THREE.Vector3().crossVectors(dir, up).normalize();
+  cineCam.position.copy(p).addScaledVector(dir, -2.4 * (1 - k) + 0.2 * k).addScaledVector(side, 1.5 * k).addScaledVector(up, 0.6 * (1 - k) + 0.12 * k);
+  cineCam.lookAt(p.clone().addScaledVector(dir, 4 * (1 - k) + 0.25 * k));
+  if (!shot.rolled && t >= 0.35) { shot.rolled = shot.slow = true; mRate = 0.5; rollDice(shot); }
   if (Math.random() < 0.6) burst(p, '#fff4c0', 1, 0.3);
-  if (t >= 1) { scene.remove(shot.o); shot = null; cine.snap = false; hitAnimal(a); }
+  if (t >= 1) { const shot0 = shot; scene.remove(shot.o); shot = null; cine.snap = false; hitAnimal(a, shot0.c); }
 }
 
 // ---- egg: grows with the size roll, wobbles, hatches; mutations get their own effects ----
@@ -566,11 +569,39 @@ function hitDummy(pos) {
   crit ? SFX.crit() : SFX.thunk();
   if (navigator.vibrate) navigator.vibrate(15);
 }
-function hitAnimal(a) {
+// slow-mo dice reveal under the arrow: each die lands, then they merge into one hidden multiplier
+async function rollDice(sh) {
+  const c = sh.c, letters = BOWS[S.bow][2], roll = $('roll'), box = $('rDice'), tot = $('rTotal');
+  box.innerHTML = ''; tot.textContent = ''; tot.className = ''; roll.hidden = false;
+  sfx(70, 2.5, 'sine', 0.18, 35); // slow-mo whoom
+  await sleep(450);
+  if (!c.rolls.length) box.innerHTML = '<div class="rdie dull">x1</div>'; // Twig Bow has no luck dice
+  for (let i = 0; i < c.rolls.length; i++) {
+    const el = document.createElement('div'); el.className = 'rdie spin'; el.textContent = '🎲'; box.append(el);
+    for (let n = 0; n < 8; n++) { el.textContent = 'x' + (1 + Math.floor(Math.random() * 40) / 10); SFX.tick(); await sleep(60); }
+    const m = c.rolls[i], lucky = m === DICE[letters[i]], good = !lucky && m > 1;
+    el.textContent = `x${+m.toFixed(2)}`; el.className = 'rdie ' + (lucky ? 'lucky' : good ? 'good' : 'dull');
+    lucky ? SFX.lucky() : good ? SFX.good() : SFX.tick(); shake = lucky ? 0.12 : 0;
+    await sleep(lucky ? 380 : 230);
+  }
+  await sleep(350);
+  tot.textContent = '✖'; tot.className = 'orb';
+  for (const el of box.children) { // dice fly together and multiply
+    const r = el.getBoundingClientRect(); el.style.setProperty('--mx', `${innerWidth / 2 - r.left - r.width / 2}px`); el.classList.add('merge');
+    sfx(500 + 120 * [...box.children].indexOf(el), 0.12, 'triangle', 0.06, 1200); await sleep(140);
+  }
+  await sleep(300); tot.textContent = '🎲 x???';
+  await sleep(500);
+  sh.slow = false; mRate = 1; sfx(1200, 0.35, 'sawtooth', 0.04, 200); // time snaps back
+}
+function hitAnimal(a, c) {
   const p = new THREE.Vector3(a.x, 0.8, a.z);
   removeAnimal(a);
-  caught = rollCatch(a.k, a.r);
-  hitStop = 0.45; shake = 0.4;
+  caught = c || rollCatch(a.k, a.r);
+  hitStop = 1.5; shake = 0.7; mRate = 1;
+  const tot = $('rTotal'); $('roll').hidden = false; $('rDice').innerHTML = ''; // explode, then reveal the luck
+  tot.className = ''; void tot.offsetWidth; tot.className = 'boom'; tot.textContent = `x${+caught.luck.toFixed(2)} LUCK!`;
+  burst(p, '#ffd84d', 40, 8); burst(p, '#ff8a3d', 25, 6); SFX.lucky();
   const f = $('flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
   burst(p, RARITY[a.r].c, 30, 5); burst(p, '#ffffff', 12, 3);
   float3(p.clone().setY(1.8), 'HIT!', '#fff', true);
@@ -781,7 +812,7 @@ function update(dt) {
   if (held) fire();
   if (mode === 'walk' && !paused()) updatePlayer(dt);
   if (hitStop > 0) { if ((hitStop -= dt) <= 0) catchSequence(caught); }
-  else { updateAnimals(shot ? dt * 0.2 : dt); updateArrows(dt); updateShot(dt); } // bullet time while the arrow flies
+  else { updateAnimals(shot ? dt * (shot.slow ? 0.02 : 0.2) : dt); updateArrows(dt); updateShot(dt); } // bullet time while the arrow flies
   if (mode === 'range' && !cine) { const a = pickAnimal(innerWidth / 2, innerHeight / 2, 110); if (a !== select?.a) { select = a ? { a } : null; if (a) SFX.tick(); } }
   updateCine(dt); updateEmitters(dt); hero.userData.update?.(dt);
   updateFollowers(dt); updatePen(dt); updateBow(dt); updateCamera(dt);
@@ -852,23 +883,13 @@ async function catchSequence(c) {
   card.classList.toggle('rare', c.r >= 2 || c.size >= 2 || c.mut > 0);
   $('cTotal').textContent = ''; $('cMut').innerHTML = ''; $('cInc').textContent = '';
   $('cKeep').disabled = $('cSell').disabled = true; $('cKeep').textContent = 'Keep'; $('cSell').textContent = 'Sell';
-  dice.innerHTML = c.rolls.map(() => '<span class="die">🎲</span>').join('');
+  dice.innerHTML = ''; $('roll').hidden = true;
   card.hidden = false;
   sheet.style.animation = 'none'; void sheet.offsetWidth; sheet.style.animation = '';
   burst(cine.pos.clone().setY(0.6), '#ffffff', 16, 3); SFX.good();
   await sleep(500); if (!alive()) return;
 
-  for (let i = 0; i < c.rolls.length; i++) { // each luck die spins then lands
-    const el = dice.children[i];
-    for (let n = 0; n < 7; n++) { el.textContent = 'x' + (1 + Math.floor(Math.random() * 40) / 10); SFX.tick(); await sleep(55); if (!alive()) return; }
-    const m = c.rolls[i], lucky = m === DICE[letters[i]], good = !lucky && m > 1;
-    el.textContent = `x${+m.toFixed(3)}`; el.className = 'die ' + (lucky ? 'lucky' : good ? 'good' : 'dull');
-    el.dataset.tag = lucky ? 'LUCKY!' : good ? 'GOOD' : '';
-    lucky ? SFX.lucky() : good ? SFX.good() : SFX.tick();
-    await sleep(220); if (!alive()) return;
-  }
-  $('cTotal').textContent = `🎲 TOTAL LUCK x${+c.luck.toFixed(2)}`; SFX.good();
-  await sleep(450); if (!alive()) return;
+  $('cTotal').textContent = `🎲 TOTAL LUCK x${+c.luck.toFixed(2)}`;
 
   // the egg grows once per size step
   for (let s = 1; s <= c.size; s++) {
