@@ -72,13 +72,14 @@ for (let i = 0; i < 200; i++) {
 }
 
 // ---- layout ----
-let W, H, fieldTop, bot, bandH, scenery;
+let W, H, fieldTop, bot, bandH, scenery, navH, P = null;
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   W = innerWidth; H = innerHeight;
   cv.width = W * dpr; cv.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  fieldTop = $('hud').offsetHeight; bot = H - $('nav').offsetHeight - 80;
+  navH = $('nav').offsetHeight; fieldTop = $('hud').offsetHeight; bot = H - navH - 80;
+  if (P) { P.x = Math.min(P.x, W - 20); P.y = Math.min(P.y, H - navH - 12); } else P = { x: W / 2, y: bot + 50, face: 1, walk: 0, moving: false };
   bandH = (bot - fieldTop) / ZONES.length;
   scenery = ZONES.flatMap((_, z) => Array.from({ length: 7 }, (_, i) => ({ e: DECO[z][i % 3], z, i: i % 3,
     x: (i + 0.2 + Math.random() * 0.6) * W / 7, y: bot - (z + 1) * bandH + 24 + Math.random() * (bandH - 34) })));
@@ -86,7 +87,8 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 const bandY = z => bot - (z + 0.5) * bandH;
-const BOW = () => ({ x: W / 2, y: bot + 42 }), DUMMY = () => ({ x: 44, y: bot + 42 });
+const BOW = () => ({ x: P.x + 10 * P.face, y: P.y - 26 }), DUMMY = () => ({ x: W - 44, y: bot + 40 }); // BOW = player's hand
+const JOY_R = 46, joyBase = () => ({ x: 80, y: H - navH - 80 });
 
 // ---- sound (synthesized, no files) ----
 let AC = null;
@@ -125,9 +127,9 @@ const icon = (z, r) => img(animalSrc(z, r)) ? `<img class="icon" src="${animalSr
 const BOW_COLORS = ['#8a5a2b', '#a0522d', '#6b4423', '#7a3b1d', '#5c3a21', '#4a6b8a', '#3f8f5a', '#b03a2e', '#e0b23a'];
 
 // ---- field ----
-let animals = [], floats = [], parts = [], arrow = null, trainT = 0.6, spawnT = ZONES.map(() => 0);
+let animals = [], floats = [], parts = [], arrow = null, spawnT = ZONES.map(() => 0);
 let clock = 0, shake = 0, flash = 0, bars = 0, hitStop = 0, caught = null, banner = null, aim = -Math.PI / 2;
-let x2 = 0, x2Btn = null, x2T = 12, drag = null;
+let x2 = 0, x2Btn = null, x2T = 12, drag = null, joy = null, dummyHit = 0, wallT = 0, aimedA = null;
 const float = (x, y, txt, c = '#fff', big = false) => floats.push({ x, y, txt, c, t: 0, big });
 function burst(x, y, c, n = 18, sp = 220) {
   for (let i = 0; i < n; i++) {
@@ -156,6 +158,7 @@ function rayHit(ux, uy) {
     const x = b.x + ux * d, y = b.y + uy * d;
     if (x < 0 || x > W || y < fieldTop) return { x, y, a: null };
     for (const a of animals) if (Math.hypot(a.x - x, a.y - y) < 24) return { x, y, a };
+    const dm = DUMMY(); if (Math.hypot(dm.x - x, dm.y - y) < 26) return { x, y, a: null };
   }
   return null;
 }
@@ -166,24 +169,41 @@ cv.addEventListener('pointerdown', e => {
     x2 = 10; x2Btn = null; SFX.x2(); burst(px, py, '#ffd84d', 24); float(px, py - 30, 'TRAINING x2!', '#ffd84d', true);
     return;
   }
-  if (arrow || hitStop > 0 || !$('card').hidden) return;
+  const jb = joyBase();
+  if (!joy && Math.hypot(px - jb.x, py - jb.y) < 90) { joy = { id: e.pointerId, x: px, y: py }; try { cv.setPointerCapture(e.pointerId); } catch (err) {} return; }
+  if (drag || arrow || hitStop > 0 || !$('card').hidden) return;
   drag = { sx: px, sy: py, x: px, y: py, id: e.pointerId };
   try { cv.setPointerCapture(e.pointerId); } catch (err) {}
   sfx(180, 0.25, 'triangle', 0.04, 120); // bow creak
 });
-cv.addEventListener('pointermove', e => { if (drag && e.pointerId === drag.id) { drag.x = e.clientX; drag.y = e.clientY; } });
+cv.addEventListener('pointermove', e => {
+  if (joy && e.pointerId === joy.id) { joy.x = e.clientX; joy.y = e.clientY; }
+  if (drag && e.pointerId === drag.id) { drag.x = e.clientX; drag.y = e.clientY; }
+});
 function release(e) {
+  if (joy && e.pointerId === joy.id) joy = null;
   if (!drag || e.pointerId !== drag.id) return;
   const p = pull(), b = BOW();
   drag = null;
   if (!p) return float(b.x, b.y - 50, 'Drag back to aim!', '#fff');
   const spd = 700 + 900 * p.power;
-  arrow = { x: b.x, y: b.y, vx: p.ux * spd, vy: p.uy * spd, trail: [] };
+  arrow = { x: b.x, y: b.y, vx: p.ux * spd, vy: p.uy * spd, trail: [], bullet: !!aimedA };
   aim = Math.atan2(p.uy, p.ux);
   SFX.shoot();
 }
 cv.addEventListener('pointerup', release);
-cv.addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) drag = null; });
+cv.addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) drag = null; if (joy && e.pointerId === joy.id) joy = null; });
+
+function hitDummy() {
+  const d = DUMMY();
+  arrow = null;
+  const crit = Math.random() < 0.1, gain = DUMMIES[S.dummy][0] * (crit ? 2 : 1) * (x2 > 0 ? 2 : 1);
+  S.range += gain; dummyHit = 0.4;
+  float(d.x, d.y - 34, crit ? `CRIT +${short(gain)} Range` : `+${short(gain)} Range`, crit ? '#ffd84d' : '#ffb27a', crit);
+  burst(d.x, d.y, crit ? '#ffd84d' : '#ffb27a', crit ? 16 : 8, 140);
+  crit ? SFX.crit() : sfx(240, 0.08, 'square', 0.06, 120);
+  if (navigator.vibrate) navigator.vibrate(15);
+}
 
 function hitAnimal(a) {
   arrow = null;
@@ -203,17 +223,30 @@ function hitAnimal(a) {
 function update(dt) {
   clock += dt;
   S.money += income() * dt;
-  const wdt = hitStop > 0 ? 0 : arrow ? dt * 0.3 : drag ? dt * 0.45 : dt; // bullet time while aiming/flying, freeze on impact
+  const wdt = hitStop > 0 ? 0 : arrow?.bullet ? dt * 0.3 : aimedA ? dt * 0.45 : dt; // bullet time when aiming at an animal, freeze on impact
 
   if (x2 > 0) x2 -= dt;
-  if ((trainT -= dt) <= 0) {
-    trainT = x2 > 0 ? 0.25 : 0.6;
-    const crit = Math.random() < 0.1, gain = DUMMIES[S.dummy][0] * (crit ? 2 : 1) * (x2 > 0 ? 2 : 1);
-    S.range += gain;
-    const d = DUMMY();
-    float(d.x + 10, d.y - 26, crit ? `CRIT +${short(gain)}` : `+${short(gain)}`, crit ? '#ffd84d' : '#ffb27a', crit);
-    if (crit) { SFX.crit(); burst(d.x, d.y, '#ffd84d', 10, 120); }
+  dummyHit = Math.max(0, dummyHit - dt);
+
+  // player movement (joystick); locked zones block the way
+  P.moving = false;
+  if (joy) {
+    const jb = joyBase(); let dx = joy.x - jb.x, dy = joy.y - jb.y; const l = Math.hypot(dx, dy);
+    if (l > JOY_R) { dx *= JOY_R / l; dy *= JOY_R / l; }
+    if (l > 6) {
+      P.moving = true; P.walk += dt * 9;
+      P.x += dx / JOY_R * 170 * dt; P.y += dy / JOY_R * 170 * dt;
+      if (!drag && Math.abs(dx) > 4) P.face = Math.sign(dx);
+    }
   }
+  const minY = bot - (reach() + 1) * bandH + 30;
+  if (P.y < minY) {
+    P.y = minY;
+    const nx = ZONES[reach() + 1];
+    if (nx && (wallT -= dt) <= 0) { wallT = 1.5; float(P.x, P.y - 70, `🔒 ${nx.n} needs ${short(nx.gate)} Range`, '#ff7a7a'); }
+  }
+  P.x = Math.max(20, Math.min(W - 20, P.x)); P.y = Math.min(H - navH - 12, P.y);
+  const pp = pull(); if (pp && Math.abs(pp.ux) > 0.05) P.face = Math.sign(pp.ux);
   if (!x2Btn && x2 <= 0 && (x2T -= dt) <= 0) { x2T = 12 + Math.random() * 8; const d = DUMMY(); x2Btn = { x: d.x + 6, y: d.y - 64, t: 5 }; }
   if (x2Btn && (x2Btn.t -= dt) <= 0) x2Btn = null;
 
@@ -239,18 +272,19 @@ function update(dt) {
     const n = Math.ceil(Math.hypot(arrow.vx, arrow.vy) * dt / 8); // substeps so fast arrows can't skip animals
     for (let k = 0; k < n && arrow; k++) {
       arrow.x += arrow.vx * dt / n; arrow.y += arrow.vy * dt / n;
-      const a = animals.find(a => Math.hypot(a.x - arrow.x, a.y - arrow.y) < 24);
+      const a = animals.find(a => Math.hypot(a.x - arrow.x, a.y - arrow.y) < 24), dm = DUMMY();
       if (a) hitAnimal(a);
+      else if (Math.hypot(dm.x - arrow.x, dm.y - arrow.y) < 26) hitDummy();
     }
     if (arrow) {
       arrow.trail.push({ x: arrow.x, y: arrow.y }); if (arrow.trail.length > 12) arrow.trail.shift();
-      if (arrow.x < -30 || arrow.x > W + 30 || arrow.y < fieldTop - 30 || arrow.y > H) { arrow = null; float(W / 2, bot - 30, 'Miss!', '#ccc'); }
+      if (arrow.x < -30 || arrow.x > W + 30 || arrow.y < fieldTop - 30 || arrow.y > H) { arrow = null; float(P.x, P.y - 70, 'Miss!', '#ccc'); }
     }
   }
 
   if (hitStop > 0 && (hitStop -= dt) <= 0) showCard(caught);
   shake = Math.max(0, shake - dt); flash = Math.max(0, flash - dt * 3);
-  bars += ((arrow || hitStop > 0 ? 1 : drag ? 0.6 : 0) - bars) * Math.min(1, dt * 10);
+  bars += ((hitStop > 0 || arrow?.bullet ? 1 : aimedA ? 0.6 : 0) - bars) * Math.min(1, dt * 10);
   if (banner && (banner.t += dt) > 3.5) banner = null;
 
   for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt; p.vx *= 0.98; p.life -= dt; }
@@ -282,7 +316,7 @@ function draw() {
     ctx.textAlign = 'center';
   });
 
-  const pl = pull(), ray = pl && rayHit(pl.ux, pl.uy), aimed = ray?.a;
+  const pl = pull(), ray = pl && rayHit(pl.ux, pl.uy), aimed = aimedA = ray?.a || null;
   ctx.font = '30px system-ui';
   for (const a of animals) {
     const fade = Math.min(1, a.life / 2), hop = Math.abs(Math.sin(a.ph)) * 5;
@@ -321,13 +355,21 @@ function draw() {
       ctx.beginPath(); ctx.arc(aimed.x, aimed.y, 28 + Math.sin(clock * 12) * 3, 0, 7); ctx.stroke();
     }
   }
-  drawBow(b, pl ? pl.power : 0, !arrow && hitStop <= 0 && $('card').hidden);
   ctx.font = '40px system-ui';
   const di = img('assets/dummy.svg');
-  ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(Math.sin(clock * 20) * (trainT > 0.5 ? 0.15 : 0));
+  ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(Math.sin(clock * 30) * dummyHit * 0.4);
   di ? ctx.drawImage(di, -24, -28, 48, 48) : ctx.fillText('🎯', 0, 0); ctx.restore();
   ctx.font = 'bold 11px system-ui'; ctx.fillStyle = x2 > 0 ? '#ffd84d' : '#fffc';
-  ctx.fillText(x2 > 0 ? `x2 TRAINING ${Math.ceil(x2)}s` : 'training', d.x + 18, d.y + 28);
+  ctx.fillText(x2 > 0 ? `x2 RANGE ${Math.ceil(x2)}s` : 'shoot to train', d.x - 6, d.y + 30);
+
+  // player
+  const pim = img(`assets/player/${P.moving ? (Math.floor(P.walk) % 2 ? 'walk1' : 'walk2') : 'idle'}.svg`);
+  ctx.fillStyle = '#0005'; ctx.beginPath(); ctx.ellipse(P.x, P.y, 16, 5, 0, 0, 7); ctx.fill();
+  ctx.save(); ctx.translate(P.x, P.y); if (P.face < 0) ctx.scale(-1, 1);
+  if (pim) ctx.drawImage(pim, -32, -61, 64, 64);
+  else { ctx.font = '44px system-ui'; ctx.fillText('🧍', 0, -24 - (P.moving ? Math.abs(Math.sin(P.walk * Math.PI)) * 3 : 0)); }
+  ctx.restore();
+  drawBow(b, pl ? pl.power : 0, !arrow && hitStop <= 0 && $('card').hidden);
 
   if (x2Btn) {
     const p = 1 + Math.sin(clock * 10) * 0.08;
@@ -364,6 +406,13 @@ function draw() {
     ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#000'; ctx.fillRect(0, fieldTop, W, 26 * bars); ctx.fillRect(0, bot - 26 * bars, W, 26 * bars);
   }
+  const jb = joyBase(); let kx = 0, ky = 0;
+  if (joy) { kx = joy.x - jb.x; ky = joy.y - jb.y; const l = Math.hypot(kx, ky); if (l > JOY_R) { kx *= JOY_R / l; ky *= JOY_R / l; } }
+  ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(jb.x, jb.y, JOY_R + 10, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = joy ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.25)';
+  ctx.beginPath(); ctx.arc(jb.x + kx, jb.y + ky, 22, 0, 7); ctx.fill();
+
   if (flash > 0) { ctx.fillStyle = `rgba(255,255,255,${flash * 0.45})`; ctx.fillRect(0, 0, W, H); }
 
   if (banner) {
@@ -386,7 +435,7 @@ function drawArrow(x = 0) {
 // Bow drawn in code so the string can stretch; it points along +x before rotation.
 function drawBow(b, power, loaded) {
   const tip = 30 * Math.sin(1.25), tx = -10 + 30 * Math.cos(1.25), nock = tx - power * 34;
-  ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(aim);
+  ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(aim); ctx.scale(0.7, 0.7);
   ctx.strokeStyle = '#eee'; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(tx, -tip); ctx.lineTo(nock, 0); ctx.lineTo(tx, tip); ctx.stroke();
   if (loaded) drawArrow(nock + 34);
