@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 let M = null; // procedural models (models.js); simple placeholders if it fails to load
-try { M = await import('./models.js?v=11'); } catch (e) { console.warn('models.js failed to load', e); }
+try { M = await import('./models.js?v=13'); } catch (e) { console.warn('models.js failed to load', e); }
 
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -170,7 +170,7 @@ for (const [r, o] of [[14, 1], [26, 0.25]]) {
 // ambient particles that change with the zone in view: pollen, fireflies, dust, leaves, snow
 const AMB_N = 180, ambPos = new Float32Array(AMB_N * 3), ambGeo = new THREE.BufferGeometry();
 ambGeo.setAttribute('position', new THREE.BufferAttribute(ambPos, 3));
-const ambMat = new THREE.PointsMaterial({ size: 0.2, color: '#fff3a0', transparent: true, opacity: 0.85, depthWrite: false });
+const ambMat = new THREE.PointsMaterial({ size: 0.25, map: canvasTex((g, S) => { const r = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2); r.addColorStop(0, '#fff'); r.addColorStop(0.35, '#fffc'); r.addColorStop(1, '#fff0'); g.fillStyle = r; g.fillRect(0, 0, S, S); }, 1, 1, 32), color: '#fff3a0', transparent: true, opacity: 0.85, depthWrite: false });
 const amb = new THREE.Points(ambGeo, ambMat); amb.frustumCulled = false; scene.add(amb);
 const AMB = [{ c: '#fff3a0', vy: 0.25, sway: 1 }, { c: '#d9ff5a', vy: 0.15, sway: 1.6, blink: 1 }, { c: '#f0d9a0', vy: 0.05, sway: 3 }, { c: '#7dff9a', vy: -0.5, sway: 1.3 }, { c: '#ffffff', vy: -1.6, sway: 0.7 }];
 for (let i = 0; i < AMB_N; i++) ambPos.set([rnd(-20, 20), rnd(0, 9), rnd(-20, 20)], i * 3);
@@ -191,15 +191,15 @@ resize();
 
 const MATS = {};
 const mat = (c, basic) => MATS[c + (basic ? 'b' : '')] ||= basic ? new THREE.MeshBasicMaterial({ color: c }) : new THREE.MeshLambertMaterial({ color: c });
-const CLOUD_GEO = new THREE.IcosahedronGeometry(1, 1), clouds = [];
+const CLOUD_GEO = new THREE.BoxGeometry(1, 1, 1), clouds = [];
 for (let i = 0; i < 12; i++) {
   const g = new THREE.Group();
-  for (let j = 0; j < 5; j++) { const m = new THREE.Mesh(CLOUD_GEO, mat('#ffffff')); m.position.set(j * 2.6 - 5 + rnd(-1, 1), rnd(-0.6, 1), rnd(-1.5, 1.5)); m.scale.setScalar(rnd(2.2, 4.2)); g.add(m); }
-  g.position.set(rnd(-100, 100), rnd(34, 50), rnd(-230, 60)); scene.add(g); clouds.push(g);
+  for (let j = 0; j < 4; j++) { const m = new THREE.Mesh(CLOUD_GEO, mat('#ffffff')); m.position.set(j * 4 - 6, j * 0.55, rnd(-1.5, 1.5)); m.scale.set(rnd(6, 11), 1.6, rnd(4, 8)); g.add(m); } // stepped tops: no shared planes
+  g.position.set(rnd(-100, 100), rnd(62, 76), rnd(-230, 60)); scene.add(g); clouds.push(g);
 }
 for (let i = 0; i < 26; i++) {
   const h = rnd(22, 48), m = new THREE.Mesh(new THREE.ConeGeometry(rnd(12, 22), h, 5), mat(i % 2 ? '#7f93ad' : '#6f86a3'));
-  m.position.set((i % 2 ? 1 : -1) * rnd(42, 75), h / 2 - 2, rnd(-240, 50)); m.rotation.y = rnd(0, 6); scene.add(m);
+  m.position.set((i % 2 ? 1 : -1) * rnd(82, 115), h / 2 - 2, rnd(-240, 60)); m.rotation.y = rnd(0, 6); scene.add(m);
   if (h > 34) { const cap = new THREE.Mesh(new THREE.ConeGeometry(m.geometry.parameters.radius * 0.35, h * 0.35, 5), mat('#f4f8ff')); cap.position.y = h * 0.33; cap.rotation.y = m.rotation.y; m.add(cap); }
 }
 function box(w, h, d, color, x, y, z) {
@@ -225,24 +225,135 @@ const DUMMY_POS = new THREE.Vector3(12, 0, 12);
 const colliders = []; // {x, z, r}
 const fences = []; // segments {x1, z1, x2, z2}
 
-plane(ZW, HUB, '#c9ad72', 0, HUB / 2);
-box(2, 9, HUB + 2, '#8a7350', -HALF - 1, 4.5, HUB / 2); box(2, 9, HUB + 2, '#8a7350', HALF + 1, 4.5, HUB / 2);
-box(ZW + 4, 9, 2, '#8a7350', 0, 4.5, HUB + 1);
-ZONES.forEach((Z, k) => {
-  const cz = -k * ZW - ZW / 2, top = '#' + new THREE.Color(Z.wall).multiplyScalar(0.8).getHexString();
-  plane(ZW, ZW, Z.ground, 0, cz);
-  for (const sx of [-1, 1]) { // elevated cliff walls with a jagged top
-    box(2, 9, ZW, Z.wall, sx * (HALF + 1), 4.5, cz);
-    for (let i = 0; i < 5; i++) box(rnd(2, 4), rnd(2, 6), rnd(5, 9), top, sx * (HALF + 1.5), 9 + rnd(0, 1.5), -k * ZW - 4 - i * 8);
+// ---- map: flat trench range boxed in by stepped terraces (Shoot Arrows for Animals style) ----
+// Clean-build rules: no two visible faces share a plane. Terrace boxes stop 0.1 under their cap,
+// drips/specks/props sit in grid slots that never overlap, and floor markings are painted into the floor texture.
+function canvasTex(draw, rx, ry, size = 256, h = size) {
+  const c = document.createElement('canvas'); c.width = size; c.height = h; const g = c.getContext('2d'); draw(g, size, h);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t;
+}
+const pixTex = (w, h, draw) => { const t = canvasTex(draw, 1, 1, w, h); t.magFilter = THREE.NearestFilter; return t; }; // crisp 0.5m voxels up close
+const hash = (x, z) => { const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return s - Math.floor(s); };
+const css = c => '#' + c.getHexString();
+const mottle = (g, x, y, c, k = 0.08) => { g.fillStyle = css(c.clone().multiplyScalar(1 - k + Math.random() * k * 2)); g.fillRect(x, y, 1, 1); };
+const VOX = pixTex(32, 32, g => { for (let x = 0; x < 32; x++) for (let y = 0; y < 32; y++) { const v = Math.random() < 0.08 ? rnd(185, 205) : rnd(222, 255); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, y, 1, 1); } });
+const VOXM = {};
+const voxMat = c => VOXM[c] ||= new THREE.MeshLambertMaterial({ color: c, map: VOX });
+function vbox(w, h, d, color, x, y, z) { // box whose voxel texture keeps 0.5m texels on every face
+  const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv, dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+  for (let i = 0; i < 24; i++) { const [a, b] = dims[i >> 2]; uv.setXY(i, uv.getX(i) * a / 16, uv.getY(i) * b / 16); }
+  const m = new THREE.Mesh(g, voxMat(color)); m.position.set(x, y, z); m.receiveShadow = true; scene.add(m); return m;
+}
+const lighten = (c, l) => '#' + new THREE.Color(c).offsetHSL(0, 0, l).getHexString();
+// per-zone floor: mottled grass, pixel-stepped dirt and grass patches, flowers toward the sides,
+// a coloured stripe where the zone starts and a white distance line half way (all painted, nothing stacked)
+function floorTex(Z) {
+  return pixTex(80, 80, g => {
+    const base = new THREE.Color(lighten(Z.ground, 0.05)), dirt = new THREE.Color('#b8925a').lerp(new THREE.Color(Z.ground), 0.25);
+    for (let x = 0; x < 80; x++) for (let y = 0; y < 80; y++) mottle(g, x, y, base);
+    for (let b = 0; b < 9; b++) {
+      const c = b % 3 ? new THREE.Color(Z.ground).multiplyScalar(b % 2 ? 0.86 : 1.12) : dirt, cx = rnd(4, 70) | 0, cy = rnd(4, 70) | 0;
+      for (let r = 0; r < 3 + (b % 3); r++) { // 3-5 rects on a 1m grid
+        const x0 = cx + ((rnd(-3, 3) | 0) << 1), y0 = cy + ((rnd(-3, 3) | 0) << 1), w = (rnd(1, 4) | 0) << 1, h = (rnd(1, 4) | 0) << 1;
+        for (let x = x0; x < x0 + w; x++) for (let y = y0; y < y0 + h; y++) if (x >= 0 && x < 80 && y >= 0 && y < 80) mottle(g, x, y, c, 0.05);
+      }
+    }
+    const FL = ['#ff5e7a', '#ffd84d', '#ffffff', '#9b7bff'];
+    for (let f = 0; f < 22; f++) { const x = (f % 2 ? rnd(64, 77) : rnd(1, 14)) | 0, y = rnd(1, 77) | 0; g.fillStyle = FL[f % 4]; g.fillRect(x, y, 1, 1); g.fillRect(x + 1, y + 1, 1, 1); g.fillRect(x + 2, y, 1, 1); }
+    g.fillStyle = lighten(Z.wall, 0.18); g.fillRect(0, 78, 80, 2); // zone-start stripe (canvas bottom = near edge)
+    g.fillStyle = '#ffffffd0'; g.fillRect(0, 40, 80, 1); // 20m line
+  });
+}
+// camp floor: checker lawn, yellow/orange checker shooting strip, dirt paths, the pen's sand yard
+const HUB_TEX = pixTex(80, 52, g => {
+  const A = new THREE.Color('#86c95e'), B = new THREE.Color('#77bb52'), Y = new THREE.Color('#ffd23f'), O = new THREE.Color('#ff9f2e');
+  const D = new THREE.Color('#c9a46a'), P = new THREE.Color('#e0cb8a');
+  const path = (x, y) => (y >= 10 && y < 30 && Math.abs(x - 40) < 2 + (hash(x, y) < 0.2)) || // pad → middle
+    (y >= 26 && y < 30 + (hash(x, y) < 0.2) && x >= 34 && x < 62) || // middle → pen gate and dummy
+    (x >= 58 && x < 62 + (hash(y, x) < 0.2) && y >= 22 && y < 30);
+  for (let x = 0; x < 80; x++) for (let y = 0; y < 52; y++) {
+    const wx = x / 2 - 20, wz = y / 2;
+    let c = ((x >> 2) + (y >> 2)) % 2 ? A : B; // 2m checker
+    if (wz >= 1 && wz < 5) c = ((x >> 1) + (y >> 1)) % 2 ? Y : O; // shooting strip across the mouth
+    else if (wx > PEN.x1 && wx < PEN.x2 && wz > PEN.z1 && wz < PEN.z2) c = P;
+    else if (path(x, y) || (wz > PEN.gate1 && wz < PEN.gate2 && wx >= PEN.x2 && wx < 2)) c = D;
+    mottle(g, x, y, c, 0.06);
   }
 });
-box(ZW + 4, 9, 2, '#9fb3c2', 0, 4.5, END - 1);
+{ const h = plane(ZW, HUB, '#ffffff', 0, HUB / 2); h.material = new THREE.MeshLambertMaterial({ map: HUB_TEX }); }
+ZONES.forEach((Z, k) => { const p = plane(ZW, ZW, '#ffffff', 0, -k * ZW - ZW / 2); p.material = new THREE.MeshLambertMaterial({ map: floorTex(Z) }); });
+
+// terraces: tier boxes overlap outward (each runs to the outer edge) so there are no seams between tiers
+const TIER_X = [0, 6, 14], OUTER = 30, drips = [], specks = [];
+function terraceRun(sx, z1, z2, hs, cap, wall) { // one side, z1 > z2
+  const d = z1 - z2, zc = (z1 + z2) / 2;
+  hs.forEach((h, i) => {
+    const x0 = HALF + TIER_X[i], w = HALF + OUTER - x0, xe = i < 2 ? HALF + TIER_X[i + 1] + 0.5 : HALF + OUTER - 0.2;
+    vbox(w, h - 0.1, d, wall, sx * (x0 + w / 2), (h - 0.1) / 2, zc);
+    vbox(xe - x0 + 0.3, 0.7, d, cap, sx * (x0 - 0.3 + (xe - x0 + 0.3) / 2), h + 0.25, zc); // grass cap overhangs 0.3
+    const lo = i ? hs[i - 1] + 0.9 : 0.6; // only the part of the face that shows above the lower tier
+    for (let z = z1 - 0.75; z > z2 + 0.75; z -= 1.5) { // one drip slot per 1.5m: never overlapping
+      if (hash(z * 3.1, sx * 7 + i) < 0.45) continue;
+      const len = Math.min(rnd(0.6, 3), h - 0.1 - lo - 0.6); if (len < 0.4) continue;
+      const wd = rnd(0.5, 1.3);
+      drips.push({ x: sx * (x0 - 0.1), y: h - 0.1 - len / 2 + 0.05, z, w: 0.3, h: len + 0.1, d: wd, c: cap });
+      if (len > 1) drips.push({ x: sx * (x0 - 0.075), y: h - 0.1 - len - 0.25 + 0.05, z, w: 0.25, h: 0.6, d: wd * 0.5, c: cap }); // narrower tip
+    }
+    for (let y = lo + 0.25; y < h - 0.6; y += 0.5) for (let z = z1 - 0.25; z > z2 + 0.25; z -= 0.5) { // odd light/dark voxels on the face
+      const r = hash(z * 1.7 + i, y * 2.3 + sx); if (r > 0.06) continue;
+      specks.push({ x: sx * (x0 - 0.03 + 0.04), y, z, w: 0.14, h: 0.42, d: 0.42, c: lighten(wall, r < 0.03 ? 0.08 : -0.08) });
+    }
+  });
+}
+for (const sx of [-1, 1]) {
+  terraceRun(sx, HUB, 0, [5, 8, 11], '#7fc35a', '#9a7a52');
+  ZONES.forEach((Z, k) => terraceRun(sx, -k * ZW, k === ZONES.length - 1 ? END - 6 : -(k + 1) * ZW,
+    [7, 10 + (hash(k, sx) - 0.5) * 2, 14.5 + (hash(sx, k + 9) - 0.5) * 2.4], Z.ground, Z.wall));
+}
+// camp's back wall: three tiers stepping away from camp, heights offset from the side tiers
+[5.5, 8.5, 11.5].forEach((h, i) => {
+  const z0 = HUB + TIER_X[i], dd = OUTER - TIER_X[i], ze = i < 2 ? HUB + TIER_X[i + 1] + 0.5 : HUB + OUTER - 0.2, W = 2 * (HALF + OUTER);
+  vbox(W, h - 0.1, dd, '#9a7a52', 0, (h - 0.1) / 2, z0 + dd / 2);
+  vbox(W, 0.7, ze - z0 + 0.3, '#7fc35a', 0, h + 0.25, z0 - 0.3 + (ze - z0 + 0.3) / 2);
+});
+// end of the range: one tall wall above every tier, with a painted bullseye
+{
+  const W = 2 * (HALF + OUTER), Z = ZONES[ZONES.length - 1];
+  vbox(W, 19, 6, Z.wall, 0, 9.5, END - 3); vbox(W, 0.7, 6.3, Z.ground, 0, 19.25, END - 2.85); // cap overhangs the face by 0.3
+  const eye = new THREE.Mesh(new THREE.CircleGeometry(7, 40), new THREE.MeshLambertMaterial({ map: canvasTex((g, S) => {
+    ['#e23', '#fff', '#e23', '#fff', '#e23'].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(S / 2, S / 2, S / 2 * (1 - i / 5), 0, 7); g.fill(); });
+  }, 1, 1, 128) }));
+  eye.position.set(0, 9.5, END + 0.2); scene.add(eye);
+}
+// drips and specks: two instanced meshes, plain colour so they read as solid voxels
+for (const [list, cast] of [[drips, true], [specks, false]]) {
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial(), list.length), o = new THREE.Object3D();
+  list.forEach((b, i) => { o.position.set(b.x, b.y, b.z); o.scale.set(b.w, b.h, b.d); o.updateMatrix(); im.setMatrixAt(i, o.matrix); im.setColorAt(i, new THREE.Color(b.c)); });
+  im.castShadow = cast; im.receiveShadow = true; scene.add(im);
+}
+// lantern posts on the first ledge every 8m, plus zone signs between them
+{
+  const spots = [];
+  for (const sx of [-1, 1]) {
+    for (let z = 4; z < HUB; z += 8) spots.push([sx * (HALF + 1.2), 5.6, z]);
+    for (let z = -4; z > END; z -= 8) spots.push([sx * (HALF + 1.2), 7.6, z]);
+  }
+  const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 1.9, 0.22), new THREE.MeshLambertMaterial({ color: '#7a5230' }), spots.length);
+  const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(0.46, 0.46, 0.46), new THREE.MeshBasicMaterial({ color: '#ffe08a' }), spots.length), o = new THREE.Object3D();
+  spots.forEach(([x, y, z], i) => {
+    o.position.set(x, y + 0.9, z); o.updateMatrix(); posts.setMatrixAt(i, o.matrix);
+    o.position.y = y + 2.05; o.updateMatrix(); lamps.setMatrixAt(i, o.matrix);
+  });
+  posts.castShadow = true; scene.add(posts, lamps);
+  ZONES.forEach((Z, k) => { for (const sx of [-1, 1]) { const s = label(Z.n.toUpperCase(), '#fff', 1.1); s.position.set(sx * (HALF + 3.2), 8.9, -k * ZW - 8); scene.add(s); } });
+}
 const decorated = new Set();
 function decorate(k) { // scenery is only built for zones you can see
   if (decorated.has(k) || !M) return;
   decorated.add(k);
   for (let i = 0; i < 14; i++) {
-    const d = M.makeDeco(k, i % 3), x = (Math.random() < 0.5 ? -1 : 1) * rnd(4, 18), z = rnd(-k * ZW - 2, -(k + 1) * ZW + 2);
+    const d = M.makeDeco(k, i % 3), x = (i % 2 ? 1 : -1) * rnd(15.5, 17.5), z = -k * ZW - 3.5 - (i >> 1) * 5.6 + rnd(-1, 1); // 7 slots a side, never overlapping
     d.position.set(x, 0, z); d.rotation.y = rnd(0, 6.3); scene.add(castAll(d));
   }
 }
@@ -258,7 +369,6 @@ function fence(x1, z1, x2, z2, solid = true) {
 // railing between camp and range: you can't leave camp
 fence(-HALF, 0, HALF, 0);
 // pen
-plane(PEN.x2 - PEN.x1, PEN.z2 - PEN.z1, '#d8c27a', (PEN.x1 + PEN.x2) / 2, (PEN.z1 + PEN.z2) / 2, 0.02);
 fence(PEN.x1, PEN.z1, PEN.x2, PEN.z1); fence(PEN.x1, PEN.z2, PEN.x2, PEN.z2); fence(PEN.x1, PEN.z1, PEN.x1, PEN.z2);
 fence(PEN.x2, PEN.z1, PEN.x2, PEN.gate1); fence(PEN.x2, PEN.gate2, PEN.x2, PEN.z2);
 const penSign = label('🏡 PEN', '#ffd84d', 0.8); penSign.position.set(PEN.x2, 2.4, (PEN.gate1 + PEN.gate2) / 2); scene.add(penSign);
@@ -299,8 +409,8 @@ function placeCover() {
   if (!nx) { cover = null; return; }
   const z0 = -(r + 1) * ZW, depth = z0 - END + 2;
   cover = new THREE.Group();
-  const b = new THREE.Mesh(new THREE.BoxGeometry(ZW + 8, 16, depth), mat('#1d232b')); b.position.set(0, 8, z0 - depth / 2); cover.add(b);
-  const l = label(`🔒 ${nx.n}: ${short(nx.gate)} Range`, '#fff', 2.2); l.position.set(0, 6, z0 + 0.2); cover.add(l);
+  const b = new THREE.Mesh(new THREE.BoxGeometry(2 * (HALF + OUTER) + 2, 21, depth), mat('#1d232b')); b.position.set(0, 10.5, z0 + 0.1 - depth / 2); cover.add(b);
+  const l = label(`🔒 ${nx.n}: ${short(nx.gate)} Range`, '#fff', 2.2); l.position.set(0, 6, z0 + 0.4); cover.add(l);
   scene.add(cover);
 }
 
@@ -368,7 +478,7 @@ function spawnAnimal(k, quiet) {
     const beam = new THREE.Mesh(BEAM_GEO, new THREE.MeshBasicMaterial({ color: RARITY[r].c, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     beam.position.y = 30; beam.scale.x = beam.scale.z = r === 4 ? 1 : 0.55; o.add(beam); o.userData.beam = beam;
   }
-  const a = { k, r, o, x: rnd(-16, 16), z: rnd(b.z1, b.z2), tx: 0, tz: 0, speed: 0, base: rnd(1.2, 2.2), wait: rnd(0, 2), life: rnd(45, 120), heading: rnd(0, 6.3) };
+  const a = { k, r, o, x: rnd(-13, 13), z: rnd(b.z1, b.z2), tx: 0, tz: 0, speed: 0, base: rnd(1.2, 2.2), wait: rnd(0, 2), life: rnd(45, 120), heading: rnd(0, 6.3) };
   a.tx = a.x; a.tz = a.z;
   o.position.set(a.x, 0, a.z); scene.add(o); animals.push(a);
   if (r === 4 && !quiet) { toast(`🌟 LEGENDARY ${ZONES[k].a[r]} spawned in ${ZONES[k].n}!`, RARITY[4].c); SFX.rare(); }
@@ -386,7 +496,7 @@ function updateAnimals(dt) {
     const b = zoneBounds(a.k), dx = a.tx - a.x, dz = a.tz - a.z, d = Math.hypot(dx, dz);
     if (a === shot?.a) a.speed = 0; // freeze the target while the arrow flies
     else if (a.wait > 0) { a.wait -= dt; a.speed = 0; }
-    else if (d < 0.3) { a.wait = rnd(1, 4); a.tx = clamp(a.x + rnd(-8, 8), -17, 17); a.tz = clamp(a.z + rnd(-8, 8), b.z1, b.z2); a.speed = 0; }
+    else if (d < 0.3) { a.wait = rnd(1, 4); const lim = 14.5 - (a.o.userData.radius || 1) * a.o.scale.x; a.tx = clamp(a.x + rnd(-8, 8), -lim, lim); a.tz = clamp(a.z + rnd(-8, 8), b.z1, b.z2); a.speed = 0; }
     else {
       a.speed = a.base;
       a.x += dx / d * a.speed * dt; a.z += dz / d * a.speed * dt;
@@ -836,6 +946,9 @@ function update(dt) {
 
   for (const p of [...parts]) {
     p.v.y -= (p.float ? 0 : 9) * dt; p.m.position.addScaledVector(p.v, dt); p.m.scale.setScalar(Math.max(0.01, p.life));
+    const half = (p.m.geometry.parameters?.height || 0.1) * p.m.scale.y / 2, pos = p.m.position;
+    if (pos.y < half && p.v.y < 0) { pos.y = half; p.v.y *= -0.35; p.v.x *= 0.7; p.v.z *= 0.7; }
+    if (Math.abs(pos.x) > HALF - half) { pos.x = Math.sign(pos.x) * (HALF - half); p.v.x *= -0.5; }
     if ((p.life -= dt) <= 0) { scene.remove(p.m); parts = parts.filter(x => x !== p); }
   }
   for (const f of [...floats]) {
@@ -991,4 +1104,4 @@ function loop(now) {
 }
 requestAnimationFrame(loop);
 if (!M) msg('3D models failed to load — using placeholders');
-window.__game = { S, P, get mode() { return mode; }, get cine() { return cine; }, startShot, get select() { return select; }, get animals() { return animals; }, get followers() { return followers; }, get shot() { return shot; }, enterRange, leaveRange, update, camera }; // for testing
+window.__game = { S, P, get mode() { return mode; }, get cine() { return cine; }, startShot, get select() { return select; }, get animals() { return animals; }, get followers() { return followers; }, get shot() { return shot; }, enterRange, leaveRange, update, camera, renderer, scene }; // for testing
