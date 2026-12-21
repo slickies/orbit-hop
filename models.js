@@ -474,3 +474,237 @@ if (globalThis.__MODELS_SELFTEST === true) {
     model.userData.update(0.016, 0);
   }
 }
+
+// Limb, grip, trim, shaft, feather, point. Limb profiles give Z at equal Y intervals.
+const archery = [
+  [0x855030, 0xd8af79, 0x55301f, 0x97603b, 0x999497, 0x746d70, [0, .012, -.023, -.032, -.094, -.15]],
+  [0xc47a39, 0x592d20, 0xf2b760, 0xf1c486, red, 0x687380, [0, -.009, -.03, -.064, -.115, -.19]],
+  [0x502a23, 0x428049, cream, 0x442721, 0x55ae47, 0x909e9d, [0, .024, .015, -.042, -.126, -.17]],
+  [0x8e3326, ink, 0xdce6ee, 0x22212b, 0xff741b, 0xc2d3e2, [0, .027, .015, -.054, -.153, -.19, -.14]],
+  [0xda9247, 0x824322, 0x372322, 0xe5b574, white, 0x7e8793, [0, -.006, -.025, -.059, -.108, -.18, -.22]],
+  [0x385883, 0x899cb4, 0xc1e2fa, 0x203967, 0x2787ff, 0xe1eeff, [0, .045, .045, -.018, -.105, -.18, -.16]],
+  [0xb5dc82, 0x366849, 0xffde80, 0xffc854, 0x4fd378, 0x59ff9a, [0, .04, .018, -.076, -.166, -.185, -.135]],
+  [0x241829, 0x490e23, 0xc31532, 0x20182c, red, 0xff6514, [0, .05, .018, -.068, -.115, -.21, -.175]],
+  [0x182a65, 0x293e89, gold, gold, white, 0xffed91, [0, .012, .052, .02, -.07, -.174, -.2]],
+  [0xffb419, 0x8d4712, 0xffeb84, gold, 0xffda51, 0xed1240, [0, .055, .025, -.05, -.13, -.22, -.18]],
+  [white, 0x7750cb, white, white, 0xff77ed, ice, [0, .02, .024, .007, -.022, -.06, -.107, -.17]],
+  [0x141326, 0x26223e, 0x00ffff, 0x151326, 0xff18cd, 0x00ffff, [0, .042, .042, -.035, -.035, -.138, -.138, -.19]],
+];
+const jewel = part.bind(null, new THREE.OctahedronGeometry(.5));
+const rod = part.bind(null, new THREE.CylinderGeometry(.5, .5, 1, 6));
+const gearCache = new Map();
+const solidGear = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+const litGear = new THREE.MeshBasicMaterial({ vertexColors: true });
+
+// Bake fixed parts once, keeping separate batches only for lighting and animation.
+function equipment(tier, arrow) {
+  const key = tier * 2 + Number(arrow);
+  if (!gearCache.has(key)) {
+    const parts = group(), batches = new Map();
+    if (arrow) buildArrow(parts, tier);
+    else buildBow(parts, tier);
+    parts.updateMatrixWorld();
+    parts.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      const name = mesh.name;
+      if (!batches.has(name)) batches.set(name, { positions: [], colors: [] });
+      const { positions, colors } = batches.get(name);
+      const { index, attributes } = mesh.geometry;
+      const point = new THREE.Vector3();
+      for (let i = 0; i < (index || attributes.position).count; i++) {
+        point.fromBufferAttribute(attributes.position, index ? index.getX(i) : i).applyMatrix4(mesh.matrixWorld);
+        positions.push(point.x, point.y, point.z);
+        mesh.material.color.toArray(colors, colors.length);
+      }
+    });
+    const template = group();
+    for (const [name, { positions, colors }] of batches) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      geometry.computeVertexNormals();
+      const mesh = new THREE.Mesh(geometry, name ? litGear : solidGear);
+      mesh.name = name;
+      template.add(mesh);
+    }
+    gearCache.set(key, template);
+  }
+  const root = gearCache.get(key).clone();
+  const lights = root.children.filter(mesh => mesh.name);
+  if (tier === 7 || tier === 8 || tier >= 10) {
+    for (const mesh of lights) {
+      if (tier !== 10 || mesh.name !== 'glow') mesh.material = mesh.material.clone();
+    }
+    root.userData.tick = t => {
+      for (let i = 0; i < lights.length; i++) {
+        const mesh = lights[i], color = mesh.material.color;
+        if (tier === 10) {
+          if (mesh.name !== 'glow') color.setHSL((t * .09 + Number(mesh.name) / 7) % 1, 1, .58);
+        } else if (tier === 11) {
+          const flicker = Math.sin(Math.floor(t * 18) * (73 + i * 24));
+          color.setScalar(flicker > .82 ? .32 : 1);
+          mesh.position.x = flicker > .82 ? .016 * (i ? -1 : 1) : 0;
+          mesh.position.y = flicker > .82 ? .012 : 0;
+        } else {
+          color.setScalar(tier === 7 ? .78 + .32 * Math.sin(t * 5) : .91 + .12 * Math.sin(t * 2));
+        }
+      }
+    };
+    root.userData.tick(0);
+  }
+  return root;
+}
+
+function star(parent, y, z, size, color) {
+  for (let i = 0; i < 5; i++) {
+    const a = i * Math.PI * .4;
+    const ray = cone(parent, color, 0, y + Math.sin(a) * size * .38, z + Math.cos(a) * size * .38,
+      size * .78, size * 1.24, size * .78);
+    ray.rotation.x = Math.PI / 2 - a;
+    ray.name = 'glow';
+  }
+}
+
+function bowHeight(tier) {
+  return tier === 4 ? .65 : tier === 0 ? .46 : .52;
+}
+
+export function makeBow(tier, { string = true } = {}) {
+  const root = equipment(tier, false);
+  const tipY = bowHeight(tier), tipZ = archery[tier][6].at(-1);
+  Object.assign(root.userData, { tipY, tipZ });
+  if (string) box(root, cream, 0, 0, tipZ, .005, tipY * 2, .005);
+  return root;
+}
+
+function buildBow(root, tier) {
+  const [wood, grip, trim, , feather, point, profile] = archery[tier];
+  const count = profile.length - 1, step = bowHeight(tier) / count;
+  const width = [.032, .04, .045, .049, .034, .052, .032, .062, .047, .056, .044, .055][tier];
+  rod(root, grip, 0, 0, 0, .059, .17, .059);
+  if (tier === 0 || tier === 2) {
+    for (let j = -4; j <= 4; j++) rod(root, j % 2 ? grip : wood, 0, j * .017, 0, .066, .013, .066).rotation.x = .07;
+  }
+  for (const s of sides) {
+    const arm = group(root);
+    if (s < 0) arm.rotation.z = Math.PI;
+    for (let i = 0; i < count; i++) {
+      const dz = profile[i + 1] - profile[i], length = Math.hypot(step, dz);
+      const beam = group(arm, 0, (i + .5) * step, profile[i] + dz / 2);
+      beam.rotation.x = Math.atan2(dz, step);
+      const depth = width * (1 - .48 * i / count);
+      const limb = tier === 0 || tier === 4 ? rod : box;
+      const segment = limb(beam, tier === 5 && i < 2 ? grip : wood, 0, 0, 0,
+        depth * .82, length + .015, depth);
+      if (tier === 10) segment.name = String(i);
+      if (tier === 0 && i % 2) jewel(beam, trim, .008, 0, .012, .042, .05, .047);
+      if (tier === 3 || tier === 5 || tier === 6 || tier === 7 || tier === 9) {
+        const stripe = box(beam, tier === 7 ? point : tier === 3 ? 0xf28b47 : trim,
+          0, 0, depth * .12, depth * .89, length + .006, depth * .22);
+        if (tier === 7) stripe.name = 'glow';
+      }
+      if (tier === 6 || tier === 9) {
+        jewel(beam, trim, 0, .012, depth * .68, .024, .082, .031).rotation.x = i % 2 ? .62 : -.62;
+      }
+      if (tier === 7 && i > 0) {
+        cone(beam, cream, 0, 0, .045, .043, .093 - i * .006, .043).rotation.x = .99;
+      }
+      if (tier === 11 && i % 2) {
+        box(beam, trim, 0, 0, 0, .056, .039, .062).name = 'cyan';
+        box(beam, feather, .028, .028, .042, .03, .031, .032).name = 'pink';
+      }
+      if (i === count - 1 && tier >= 2 && tier <= 5) {
+        rod(beam, trim, 0, length * .34, 0, .034, length * .37, .035);
+      }
+    }
+    const tip = group(arm, 0, step * count, profile[count]);
+    rod(arm, tier === 0 ? grip : trim, 0, .084, profile[1] * .8, .065, .024, .067);
+    if (tier === 2 || tier === 7) {
+      cone(tip, cream, 0, .03, .017, .034, .093, .034).rotation.x = .52;
+      cone(tip, cream, 0, .012, .029, .024, .063, .024).rotation.x = 1.26;
+    }
+    if (tier === 6) jewel(tip, wood, 0, .028, .027, .032, .154, .057).rotation.x = .76;
+    if (tier === 8) star(tip, 0, 0, .044, trim);
+    if (tier === 9) {
+      jewel(tip, trim, 0, 0, 0, .052, .105, .074);
+      jewel(tip, point, 0, 0, 0, .067, .074, .055);
+      jewel(arm, trim, 0, .158, .074, .037, .17, .043).rotation.x = .54;
+    }
+    if (tier === 10) ball(tip, white, 0, 0, 0, .066, .066, .066).name = 'glow';
+  }
+  if (tier === 5) {
+    box(root, ink, .04, .122, .04, .105, .012, .014);
+    jewel(root, red, .089, .134, .04, .018, .03, .018);
+  }
+  if (tier === 6 || tier === 9) {
+    jewel(root, trim, 0, 0, .037, .074, .147, .089);
+    jewel(root, point, 0, 0, .051, .083, .096, .081).name = 'glow';
+  }
+  if (tier === 8) star(root, 0, .052, .085, trim);
+}
+
+export function makeArrow(tier) {
+  return equipment(tier, true);
+}
+
+function buildArrow(root, tier) {
+  const [, , trim, shaft, feather, point] = archery[tier];
+  const end = tier === 4 ? .82 : .8;
+  const bands = tier === 10 ? 7 : 1;
+  for (let i = 0; i < bands; i++) {
+    const stick = rod(root, shaft, 0, 0, end * (i + .5) / bands, .024, end / bands, .024);
+    stick.rotation.x = Math.PI / 2;
+    if (bands > 1) stick.name = String(i);
+  }
+  rod(root, trim, 0, 0, .016, .03, .023, .03).rotation.x = Math.PI / 2;
+  for (let i = 0; i < (tier === 0 ? 1 : 3); i++) {
+    const vane = group(root);
+    vane.rotation.z = i * Math.PI * 2 / 3;
+    const fin = jewel(vane, feather, 0, .021, .082, .012, .053, .13);
+    fin.rotation.x = .22;
+    if (tier === 11) fin.name = 'pink';
+  }
+  if (tier === 0) {
+    for (const z of [.23, .46, .69]) jewel(root, trim, .006, .004, z, .029, .031, .047);
+    jewel(root, point, 0, 0, .834, .038, .079, .098).rotation.z = .23;
+  } else if (tier === 8) {
+    star(root, 0, .831, .051, point);
+  } else if (tier === 11) {
+    box(root, point, 0, 0, .837, .069, .069, .078).name = 'cyan';
+    for (const s of sides) box(root, feather, .021 * s, .024 * s, .741 + s * .021, .029, .031, .039).name = 'pink';
+  } else if (tier === 6 || tier === 9 || tier === 10) {
+    const gem = jewel(root, tier === 10 ? white : point, 0, 0, .83, tier === 6 ? .027 : .065, .076, .108);
+    if (tier === 6) gem.name = 'glow';
+    if (tier === 10) gem.name = '2';
+  } else {
+    const size = tier === 4 ? .033 : .055;
+    const head = cone(root, point, 0, 0, end + .035, size, .094, size);
+    head.rotation.x = Math.PI / 2;
+    if (tier === 7) head.name = 'glow';
+    if ([2, 3, 7].includes(tier)) {
+      for (const s of sides) {
+        const blade = jewel(root, point, 0, s * .024, .815, .017, .034, .097);
+        blade.rotation.x = s * .65;
+        if (tier === 7) blade.name = 'glow';
+      }
+    }
+  }
+}
+
+if (globalThis.__MODELS_SELFTEST === true) {
+  for (let tier = 0; tier < archery.length; tier++) {
+    const bow = makeBow(tier), arrow = makeArrow(tier);
+    const string = bow.children.at(-1);
+    if (string.position.z !== bow.userData.tipZ || string.scale.y !== 2 * bow.userData.tipY) {
+      throw new Error(`String alignment for tier ${tier}`);
+    }
+    for (const model of [bow, arrow]) {
+      model.userData.tick?.(1);
+      let triangles = 0;
+      model.traverse(({ geometry }) => {
+        if (geometry) triangles += (geometry.index || geometry.attributes.position).count / 3;
+      });
+      if (triangles > (model === bow ? 1500 : 400)) throw new Error(`Triangle budget for tier ${tier}`);
+    }
+  }
+}

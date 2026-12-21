@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 let M = null; // procedural models (models.js); simple placeholders if it fails to load
-try { M = await import('./models.js?v=14'); } catch (e) { console.warn('models.js failed to load', e); }
+try { M = await import('./models.js?v=15'); } catch (e) { console.warn('models.js failed to load', e); }
 
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -26,10 +26,10 @@ const ZONES = [
   { n: 'Jungle', gate: 900, base: 2200, ground: '#2f7a4e', wall: '#4d5a48', a: ['Monkey', 'Parrot', 'Sloth', 'Tiger', 'Gorilla'] },
   { n: 'Arctic', gate: 5000, base: 13000, ground: '#e6f0f5', wall: '#9fb3c2', a: ['Penguin', 'Seal', 'Bison', 'Mammoth', 'Ice Dragon'] },
 ];
-const DICE = { W: 1.25, G: 1.5, D: 2, R: 3, C: 5 };
+const DICE = { W: 1.25, G: 1.5, D: 2, R: 3, C: 5, O: 6, P: 8, X: 12 }; // O gold, P rainbow, X glitch
 const BOWS = [['Twig Bow', 0, ''], ['Oak Bow', 500, 'W'], ['Hunter Bow', 950, 'WW'], ['Recurve', 1800, 'GW'], ['Longbow', 3400, 'GG'],
-  ['Composite', 6500, 'DG'], ['Elven Bow', 12300, 'DDG'], ['Dragon Bow', 23400, 'RDG'], ['Star Bow', 44500, 'CRD']]; // [name, cost, luck dice]
-const BOW_COLORS = ['#8a5a2b', '#a0522d', '#6b4423', '#7a3b1d', '#5c3a21', '#4a6b8a', '#3f8f5a', '#b03a2e', '#e0b23a'];
+  ['Composite', 6500, 'DG'], ['Elven Bow', 12300, 'DDG'], ['Dragon Bow', 23400, 'RDG'], ['Star Bow', 44500, 'CRD'], ['Golden Bow', 85000, 'OCD'], ['Rainbow Bow', 165000, 'POC'], ['Glitch Bow', 320000, 'XPOC']]; // [name, cost, luck dice]
+const BOW_COLORS = ['#8a5a2b', '#a0522d', '#6b4423', '#7a3b1d', '#5c3a21', '#4a6b8a', '#3f8f5a', '#b03a2e', '#e0b23a', '#ffcf3a', '#ff5ec4', '#00ffe1'];
 const DUMMIES = [[2, 0], [5, 250], [12, 1500], [30, 8000], [75, 40000], [190, 200000], [470, 1e6]]; // [Range per hit, cost]
 const PENS = [[4, 0], [6, 5000], [8, 25000], [10, 120000], [12, 600000], [14, 3e6]]; // [slots, cost]
 const SIZES = [['', 1, 1], ['Big', 1.5, 1.15], ['Huge', 2.5, 1.3], ['Giant', 4, 1.5], ['Titanic', 8, 1.8]]; // [label, income mult, model scale]
@@ -389,20 +389,58 @@ const dummySign = label('🎯 TRAIN RANGE', '#ffb27a', 0.6); dummySign.position.
 colliders.push({ x: DUMMY_POS.x, z: DUMMY_POS.z, r: 0.6 });
 
 // ---- dice: CSS 3D cubes, coloured per die type ----
-const DIE_COL = { W: '#f4efe2', G: '#62e070', D: '#58aeff', R: '#ff6161', C: 'linear-gradient(135deg, #7a3cff, #ff5ec4)' };
+const DIE_COL = { W: '#f4efe2', G: '#62e070', D: '#58aeff', R: '#ff6161', C: 'linear-gradient(135deg, #7a3cff, #ff5ec4)',
+  O: 'linear-gradient(135deg, #fff3a0, #ffc800 40%, #b07800 75%, #ffe680)', P: 'linear-gradient(135deg, #ff4d4d, #ffb84d, #fff04d, #4dff88, #4dc3ff, #a64dff)', X: '#0b0b12' };
 const PIPS = [[4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]];
 const pips = n => `<b class="pips">${[...Array(9)].map((_, k) => `<s class="${PIPS[n - 1].includes(k) ? 'on' : ''}"></s>`).join('')}</b>`;
-const die3d = (ch, label, cls = '') => `<div class="d3 ${cls}" style="--dc:${DIE_COL[ch] || '#fff'}"><div class="cube"><i class="f f-1">${label}</i>${[6, 3, 4, 5, 2].map((n, i) => `<i class="f f-${i + 2}">${pips(n)}</i>`).join('')}</div></div>`;
+const die3d = (ch, label, cls = '') => `<div class="d3 t-${ch} ${cls}" style="--dc:${DIE_COL[ch] || '#fff'}"><div class="cube"><i class="f f-1">${label}</i>${[6, 3, 4, 5, 2].map((n, i) => `<i class="f f-${i + 2}">${pips(n)}</i>`).join('')}</div></div>`;
 
 // ---- upgrade stations: walk up to one and its menu opens ----
 const PIP_TEX = {};
-function dieMats(col) { // 6 faces with pips, for the 3D dice on the shop counter
-  return [1, 6, 2, 5, 3, 4].map(n => new THREE.MeshLambertMaterial({ map: PIP_TEX[col + n] ||= canvasTex((g, S) => {
-    g.fillStyle = col; g.fillRect(0, 0, S, S); g.strokeStyle = '#0003'; g.lineWidth = 6; g.strokeRect(3, 3, S - 6, S - 6);
-    g.fillStyle = '#222'; for (const k of PIPS[n - 1]) { g.beginPath(); g.arc(S * (0.25 + (k % 3) * 0.25), S * (0.25 + ((k / 3) | 0) * 0.25), S * 0.08, 0, 7); g.fill(); }
+function dieMats(ch) { // 6 faces with pips, for the 3D dice on the shop counter
+  const grads = { C: ['#7a3cff', '#ff5ec4'], O: ['#fff3a0', '#ffc800', '#b07800', '#ffe680'], P: ['#ff4d4d', '#ffb84d', '#fff04d', '#4dff88', '#4dc3ff', '#a64dff'] };
+  return [1, 6, 2, 5, 3, 4].map(n => new THREE.MeshLambertMaterial({ map: PIP_TEX[ch + n] ||= canvasTex((g, S) => {
+    if (grads[ch]) { const l = g.createLinearGradient(0, 0, S, S); grads[ch].forEach((c, k, a) => l.addColorStop(k / (a.length - 1), c)); g.fillStyle = l; } else g.fillStyle = DIE_COL[ch];
+    g.fillRect(0, 0, S, S); g.strokeStyle = '#0003'; g.lineWidth = 6; g.strokeRect(3, 3, S - 6, S - 6);
+    if (ch === 'X') for (let y = 0; y < S; y += 4) { g.fillStyle = y % 8 ? '#00ffe122' : '#ff00e622'; g.fillRect(0, y, S, 2); } // scanlines
+    g.fillStyle = { O: '#6a4200', P: '#ffffff', X: '#ff00e6' }[ch] || '#222'; for (const k of PIPS[n - 1]) { g.beginPath(); g.arc(S * (0.25 + (k % 3) * 0.25), S * (0.25 + ((k / 3) | 0) * 0.25), S * 0.08, 0, 7); g.fill(); }
   }, 1, 1, 64) }));
 }
-const DIE_GEO = new THREE.BoxGeometry(0.3, 0.3, 0.3), shopDice = [];
+const DIE_GEO = new THREE.BoxGeometry(0.3, 0.3, 0.3), shopDice = [], stallBows = new THREE.Group();
+// ---- bows & arrows: Astra's models (models.js makeBow/makeArrow), with simple fallbacks ----
+function makeBowAny(i, string = true) {
+  if (M?.makeBow) return M.makeBow(i, { string });
+  const g = new THREE.Group(), t = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.03, 6, 20, Math.PI * 0.8), mat(BOW_COLORS[i] || BOW_COLORS[0]));
+  t.rotation.set(0, Math.PI / 2, Math.PI * 0.6); t.position.z = -0.48; g.add(t); // arc from tip to tip through the grip
+  g.userData = { tipY: 0.5 * Math.sin(Math.PI * 0.4), tipZ: -0.48 + 0.5 * Math.cos(Math.PI * 0.4) }; return g;
+}
+const makeArrowAny = i => M?.makeArrow ? M.makeArrow(i) : arrowMesh();
+const ticking = new Set(); // models with userData.tick (glow, hue, glitch)
+const track = o => { o.traverse(c => c.userData.tick && ticking.add(c)); return o; };
+const untrack = o => o?.traverse(c => ticking.delete(c));
+function refreshStallBows() {
+  stallBows.children.slice().forEach(c => { untrack(c); stallBows.remove(c); });
+  const first = clamp(S.bow + 1, 1, BOWS.length - 3);
+  for (let k = 0; k < 3; k++) {
+    const b = track(makeBowAny(first + k)), sc = 0.65 / (b.userData.tipY || 0.5);
+    b.scale.setScalar(sc); b.rotation.y = Math.PI / 2; b.position.set(-1.3 + k * 1.3, 1.9, 0.8); stallBows.add(b); // profile faces the counter, clear of the board (front face z 0.94)
+  }
+}
+// bow thumbnails for the shop: rendered once by a throwaway renderer
+let BOW_THUMBS = null;
+function bowThumbs() {
+  if (BOW_THUMBS || !M?.makeBow) return BOW_THUMBS;
+  const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.setSize(160, 160, false);
+  const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, 0.1, 10);
+  sc.add(new THREE.HemisphereLight('#ffffff', '#556070', 1.3)); const dl = new THREE.DirectionalLight('#fff4d6', 1.6); dl.position.set(2, 3, 1); sc.add(dl);
+  cam.position.set(2.5, 0.25, -0.1); cam.lookAt(0, 0, -0.1);
+  BOW_THUMBS = BOWS.map((_, i) => {
+    const b = M.makeBow(i, { string: true }); b.scale.setScalar(0.5 / (b.userData.tipY || 0.5)); b.rotation.y = 0.35; b.userData.tick?.(1.3); sc.add(b);
+    r.render(sc, cam); const url = r.domElement.toDataURL(); sc.remove(b); return url;
+  });
+  r.dispose(); r.forceContextLoss?.();
+  return BOW_THUMBS;
+}
 function solidBox(x1, z1, x2, z2) { fences.push({ x1, z1, x2, z2: z1 }, { x1: x2, z1, x2, z2 }, { x1, z1: z2, x2, z2 }, { x1, z1, x2: x1, z2 }); } // walls the player can't pass
 function lectern(x, z, ang, col, glyph) {
   const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = ang;
@@ -442,15 +480,13 @@ for (const st of STATIONS) { // the spot in front where the player stands
   const stripes = canvasTex((c, S) => { for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#fff4dc' : '#e8463b'; c.fillRect(i * S / 8, 0, S / 8, S); } }, 1, 1, 128);
   const aw = add(new THREE.BoxGeometry(5.2, 0.1, 2.9), new THREE.MeshLambertMaterial({ map: stripes }), 0, 3.35, -0.15); aw.rotation.x = -0.22;
   for (let i = 0; i < 9; i++) add(new THREE.BoxGeometry(0.56, 0.28, 0.06), mat(i % 2 ? '#fff4dc' : '#e8463b'), -2.3 + i * 0.575, 2.95, -1.66); // scalloped front edge
-  BOWS.slice(1, 4).forEach((b, i) => { // display bows hang on the board
-    const bow = add(new THREE.TorusGeometry(0.42, 0.035, 6, 18, Math.PI), mat(BOW_COLORS[i + 2]), -1.3 + i * 1.3, 1.9, 0.88); bow.rotation.z = -Math.PI / 2;
-    add(new THREE.BoxGeometry(0.015, 0.84, 0.015), mat('#eeeeee', true), -1.3 + i * 1.3, 1.9, 0.88);
-  });
-  'WGDRC'.split('').forEach((ch, i) => { const d = add(DIE_GEO, dieMats(ch === 'C' ? '#9b5cff' : DIE_COL[ch]), -1.6 + i * 0.8, 1.27, -0.9); d.userData.base = i; shopDice.push(d); });
+  g.add(stallBows); // the next three bows you can buy hang on the board (refreshStallBows)
+  'WGDRCOPX'.split('').forEach((ch, i) => { const d = add(DIE_GEO, dieMats(ch), -1.925 + i * 0.55, 1.27, -0.9); d.userData.base = i; shopDice.push(d); });
   scene.add(g);
   solidBox(X - 2.4, Z - 1.45, X + 2.4, Z + 1.15);
 }
 function updateStations(dt) {
+  for (const o of ticking) o.userData.tick(clock);
   shopDice.forEach(d => { d.rotation.x += dt * 0.7; d.rotation.y += dt * (0.9 + d.userData.base * 0.1); d.position.y = 1.27 + Math.abs(Math.sin(clock * 2 + d.userData.base)) * 0.12; });
   for (const st of STATIONS) {
     if (st.ring) st.ring.material.opacity = 0.45 + Math.sin(clock * 4) * 0.25;
@@ -535,6 +571,37 @@ function float3(pos, txt, color = '#fff', big = false) {
   $('floats').appendChild(el); floats.push({ el, p: pos.clone(), t: 0 });
 }
 const PG = new THREE.BoxGeometry(0.09, 0.09, 0.09), DEBRIS_GEO = new THREE.BoxGeometry(0.6, 0.6, 0.6);
+const PG2 = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+const BOW_FX = [ // trail kind + palette per bow tier
+  { pal: ['#b8a888'], kind: 'dust', rate: 0.15 }, { pal: ['#ffffff'], kind: 'streak', rate: 0.35 }, { pal: ['#5ec95e', '#3c8a3c'], kind: 'leaf', rate: 0.5 },
+  { pal: ['#ffb347', '#ff7a1f'], kind: 'spark', rate: 0.6 }, { pal: ['#ffffff', '#dff6ff'], kind: 'streak', rate: 0.6 }, { pal: ['#bfe8ff', '#58aeff'], kind: 'ice', rate: 0.7 },
+  { pal: ['#7dff9a', '#d9ffb0'], kind: 'leaf', rate: 0.8 }, { pal: ['#ff6a00', '#ffb000', '#ff2a00'], kind: 'fire', rate: 1 }, { pal: ['#fff3a0', '#ffffff', '#ffd84d'], kind: 'star', rate: 0.9 },
+  { pal: ['#ffd84d', '#ffb800', '#fff6c0'], kind: 'gold', rate: 1 }, { pal: null, kind: 'rainbow', rate: 1 }, { pal: ['#00ffe1', '#ff00e6', '#ffffff'], kind: 'glitch', rate: 1 },
+];
+const fxCol = F => F.pal ? F.pal[(Math.random() * F.pal.length) | 0] : '#' + new THREE.Color().setHSL(Math.round((clock * 0.6 + Math.random() * 0.3) * 12) % 12 / 12, 1, 0.6).getHexString(); // 12 hues: bounded material cache
+function puff(pos, col, v, life, float, geo = PG) { const m = new THREE.Mesh(geo, mat(col, true)); m.position.copy(pos); scene.add(m); parts.push({ m, v, life, float }); }
+const V = (a, b, c) => new THREE.Vector3(a, b, c);
+function trailFx(i, p, k = 1) {
+  const F = BOW_FX[i] || BOW_FX[0]; if (Math.random() > F.rate * k) return;
+  const c = fxCol(F);
+  switch (F.kind) {
+    case 'dust': return puff(p, c, V(rnd(-0.3, 0.3), rnd(0, 0.4), rnd(-0.3, 0.3)), 0.6, false);
+    case 'streak': return puff(p, c, V(0, 0, 0), 0.35, true);
+    case 'leaf': return puff(p, c, V(rnd(-0.5, 0.5), rnd(-0.2, 0.3), rnd(-0.5, 0.5)), 1, true);
+    case 'spark': return puff(p, c, V(rnd(-1, 1), rnd(0, 1.5), rnd(-1, 1)), 0.5, false);
+    case 'fire': puff(p, '#ffb000', V(rnd(-0.2, 0.2), rnd(0.4, 1), rnd(-0.2, 0.2)), 0.5, true); return puff(p, c, V(rnd(-0.3, 0.3), rnd(0.6, 1.4), rnd(-0.3, 0.3)), 0.7, true, PG2);
+    case 'gold': return puff(p, c, V(rnd(-0.6, 0.6), rnd(0.5, 1.5), rnd(-0.6, 0.6)), 0.8, false, PG2);
+    case 'glitch': return puff(p.clone().add(V(rnd(-0.25, 0.25), rnd(-0.25, 0.25), rnd(-0.25, 0.25)).multiplyScalar(10).round().multiplyScalar(0.1)), c, V(0, 0, 0), 0.4, true, PG2);
+    default: return puff(p, c, V(rnd(-0.4, 0.4), rnd(-0.4, 0.4), rnd(-0.4, 0.4)), 0.9, true, PG2); // ice, star, rainbow
+  }
+}
+function impactFx(i, p, k = 1) {
+  const F = BOW_FX[i] || BOW_FX[0], n = Math.round((14 + i * 3) * k), geo = i >= 5 ? PG2 : PG, floaty = ['fire', 'star', 'glitch', 'rainbow', 'leaf', 'ice'].includes(F.kind);
+  for (let j = 0; j < n; j++) puff(p, fxCol(F), V(rnd(-1, 1), rnd(-0.2, 1), rnd(-1, 1)).normalize().multiplyScalar(rnd(2, 6) * (0.6 + i * 0.05)), rnd(0.5, 1.1), floaty, geo);
+  if (F.kind === 'fire') for (let j = 0; j < 14 * k; j++) puff(p, '#ff6a00', V(rnd(-0.6, 0.6), rnd(1.5, 3), rnd(-0.6, 0.6)), rnd(0.8, 1.4), true, PG2);
+  if (['star', 'gold', 'rainbow'].includes(F.kind)) for (let j = 0; j < 18 * k; j++) { const a = j / 18 * 6.28; puff(p, fxCol(F), V(Math.cos(a) * 5, 0.3, Math.sin(a) * 5), 0.8, true, PG2); } // ring
+  if (F.kind === 'glitch') for (let j = 0; j < 20 * k; j++) puff(p.clone().add(V(rnd(-1.5, 1.5), rnd(0, 1.8), rnd(-1.5, 1.5)).multiplyScalar(5).round().multiplyScalar(0.2)), fxCol(F), V(0, 0, 0), rnd(0.2, 0.7), true, PG2);
+}
 function burst(pos, color, n = 20, sp = 4) {
   for (let i = 0; i < n; i++) {
     const m = new THREE.Mesh(PG, mat(color, true)); m.position.copy(pos); scene.add(m);
@@ -632,9 +699,9 @@ function updateShot(dt) {
     if (shot.t > 0.75) {
       hero.userData.play?.('release'); SFX.shoot(); bowKick = 1;
       const from = new THREE.Vector3(); hero.userData.muzzle.getWorldPosition(from);
-      shot.o = arrowMesh(); shot.o.position.copy(from); scene.add(shot.o);
+      shot.o = track(makeArrowAny(S.bow)); shot.o.position.copy(from); scene.add(shot.o);
       Object.assign(shot, { c: rollCatch(a.k, a.r), real: 0, from, t: 0, phase: 'fly', dur: clamp(from.distanceTo(to) / 16, 1, 2.6) });
-      burst(from, '#fff4c0', 12, 2);
+      burst(from, '#fff4c0', 8, 2); impactFx(S.bow, from, 0.4); // release flash in the bow's colours
       cine.snap = true;
     }
     return;
@@ -655,7 +722,7 @@ function updateShot(dt) {
   }
   cineCam.lookAt(look);
   if (!shot.rolled && t >= 0.35) { shot.rolled = shot.slow = true; mRate = 0.5; rollDice(shot); }
-  if (Math.random() < 0.6) burst(p, '#fff4c0', 1, 0.3);
+  trailFx(S.bow, p);
   if (t >= 1) { const shot0 = shot; shot = null; cine.snap = false; hitAnimal(a, shot0.c, shot0.o); }
 }
 
@@ -707,7 +774,7 @@ function updateCine(dt) {
       v.scale.multiplyScalar(1 - Math.min(1, dt * 2.6)); v.rotation.y += dt * 14;
       v.position.lerp(cine.pos.clone().setY(0.6), Math.min(1, dt * 4));
       if (Math.random() < 0.7) burst(v.position.clone().setY(0.8), cine.col, 2, 1.5);
-      if (v.scale.x < 0.03) { scene.remove(v); cine.victim = null; burst(cine.pos.clone().setY(0.7), '#ffffff', 18, 3); SFX.good(); }
+      if (v.scale.x < 0.03) { untrack(v); scene.remove(v); cine.victim = null; burst(cine.pos.clone().setY(0.7), '#ffffff', 18, 3); SFX.good(); }
     }
     if (eg) eg.g.scale.setScalar(eg.g.scale.x + (cine.scale - eg.g.scale.x) * k);
     if (eg) eg.g.rotation.z = Math.sin(cine.t * 38) * cine.shake * 0.22;
@@ -740,7 +807,7 @@ function fire() {
   cool = 0.5; ready = 0; bowKick = 1;
   const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
   const pos = camera.position.clone().addScaledVector(dir, 0.6); pos.y -= 0.08;
-  const o = arrowMesh(); o.position.copy(pos); scene.add(o);
+  const o = makeArrowAny(S.bow); o.position.copy(pos); scene.add(o);
   arrows.push({ o, pos, vel: dir.multiplyScalar(45), life: 4, stuck: false });
   SFX.shoot();
 }
@@ -753,7 +820,7 @@ function updateArrows(dt) {
       else if (ar.pos.y < 0.03 || Math.abs(ar.pos.x) > HALF || ar.pos.z > HUB || ar.pos.z < END) { ar.pos.y = Math.max(ar.pos.y, 0.03); ar.stuck = true; ar.life = 3; }
     }
     ar.o.position.copy(ar.pos);
-    if (!ar.stuck) ar.o.lookAt(ar.pos.clone().add(ar.vel));
+    if (!ar.stuck) { ar.o.lookAt(ar.pos.clone().add(ar.vel)); trailFx(S.bow, ar.pos, 0.5); }
   }
 }
 function hitDummy(pos) {
@@ -764,6 +831,7 @@ function hitDummy(pos) {
   burst(pos, crit ? '#ffd84d' : '#ffb27a', crit ? 16 : 8, 3);
   crit ? SFX.crit() : SFX.thunk();
   if (navigator.vibrate) navigator.vibrate(15);
+  impactFx(S.bow, pos, 0.35);
 }
 // slow-mo dice reveal under the arrow: each die lands, then they merge into one hidden multiplier
 async function rollDice(sh) {
@@ -774,9 +842,9 @@ async function rollDice(sh) {
   if (!c.rolls.length) box.innerHTML = die3d('W', 'x1', 'land dull'); // Twig Bow has no luck dice
   for (let i = 0; i < c.rolls.length; i++) {
     box.insertAdjacentHTML('beforeend', die3d(letters[i], '?', 'roll')); const el = box.lastElementChild, face = el.querySelector('.f-1');
-    for (let n = 0; n < 8; n++) { face.textContent = 'x' + (1 + Math.floor(Math.random() * 40) / 10); SFX.tick(); await sleep(60); }
+    for (let n = 0; n < 8; n++) { face.textContent = letters[i] === 'X' ? '#%?▓@'[n % 5] + (Math.random() * 99 | 0) : 'x' + (1 + Math.floor(Math.random() * 40) / 10); SFX.tick(); await sleep(60); } // glitch dice spin garbage
     const m = c.rolls[i], lucky = m === DICE[letters[i]], good = !lucky && m > 1;
-    face.textContent = `x${+m.toFixed(2)}`; el.className = `d3 land ${lucky ? 'lucky' : good ? 'good' : 'dull'}`;
+    face.textContent = `x${+m.toFixed(2)}`; el.className = `d3 t-${letters[i]} land ${lucky ? 'lucky' : good ? 'good' : 'dull'}`;
     lucky ? SFX.lucky() : good ? SFX.good() : SFX.tick(); shake = lucky ? 0.12 : 0;
     await sleep(lucky ? 420 : 260);
   }
@@ -806,6 +874,7 @@ function hitAnimal(a, c, arrow) {
   float3(p.clone().setY(1.8), 'HIT!', '#fff', true);
   SFX.hit();
   if (navigator.vibrate) navigator.vibrate(40);
+  impactFx(S.bow, p); const fl = $('flash'); fl.style.background = BOW_FX[S.bow]?.pal?.[0] || '#fff';
   cine = { kind: 'egg', t: 0, pos: new THREE.Vector3(a.x, 0, a.z), scale: 1, shake: 0, victim: a.o, col: RARITY[a.r].c,
     ang0: Math.atan2(camera.position.x - a.x, camera.position.z - a.z) };
 }
@@ -870,9 +939,31 @@ const limb = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.018, 6, 24, Math.PI 
 const TIP_Y = 0.32 * Math.sin(Math.PI * 0.45), TIP_Z = -0.32 * Math.cos(Math.PI * 0.45);
 const stringGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, TIP_Y, TIP_Z, 0, 0, TIP_Z, 0, -TIP_Y, TIP_Z], 3));
 bowG.add(new THREE.Line(stringGeo, new THREE.LineBasicMaterial({ color: '#eeeeee' })));
-const nocked = arrowMesh(); nocked.rotation.y = Math.PI; bowG.add(nocked);
+let nocked = arrowMesh(); nocked.rotation.y = Math.PI; bowG.add(nocked);
+const fpMount = new THREE.Group(); fpMount.rotation.y = Math.PI; bowG.add(fpMount); // bow models face +Z; first person looks down -Z
+const heroBowG = hero.userData.muzzle?.parent?.parent, heroArrowG = hero.userData.muzzle?.parent, heroMount = new THREE.Group();
+heroBowG?.add(heroMount);
+function equipBow() {
+  const i = S.bow;
+  for (const g of [fpMount, heroMount]) g.children.slice().forEach(c => { untrack(c); g.remove(c); });
+  const fb = track(makeBowAny(i, false)), s1 = TIP_Y / (fb.userData.tipY || 0.5);
+  fb.scale.setScalar(s1); fb.position.z = -TIP_Z - (fb.userData.tipZ || -0.2) * s1; fpMount.add(fb); // tips land on the drawn string (rotated 180°)
+  limbWrap.visible = false;
+  untrack(nocked); bowG.remove(nocked); nocked = track(makeArrowAny(i)); nocked.rotation.y = Math.PI; bowG.add(nocked);
+  if (heroBowG && M?.makeBow) { // swap the character's bow and nocked arrow for this tier's models
+    const fin = heroBowG.children.filter(c => c.isMesh).map(c => c.material), uses = m => fin.filter(x => x === m).length;
+    heroBowG.children.forEach((c, k) => { if (c.isMesh && (k === 0 || uses(c.material) >= 4)) c.visible = false; }); // grip + limbs; strings stay
+    const hb = track(makeBowAny(i, false)), s2 = 0.55 / (hb.userData.tipY || 0.5);
+    hb.scale.setScalar(s2); hb.position.z = -0.205 - (hb.userData.tipZ || -0.2) * s2; heroMount.add(hb);
+    heroArrowG.children.forEach(c => { if (c.isMesh) c.visible = false; });
+    heroArrowG.children.filter(c => c.userData.tierArrow).forEach(c => { untrack(c); heroArrowG.remove(c); });
+    const ha = track(makeArrowAny(i)); ha.scale.setScalar(0.8); ha.userData.tierArrow = true; heroArrowG.add(ha);
+  }
+  hero.userData.setBowColor?.(BOW_COLORS[i]);
+  refreshStallBows();
+}
+equipBow();
 function updateBow(dt) {
-  limb.material = mat(BOW_COLORS[S.bow] || BOW_COLORS[0]);
   if (cool <= 0.2 && !shot) ready = Math.min(1, ready + dt * 5);
   const pull = 0.12 * ready, nz = TIP_Z + pull;
   stringGeo.attributes.position.setZ(1, nz); stringGeo.attributes.position.needsUpdate = true;
@@ -888,7 +979,7 @@ function enterRange() {
   mode = 'range'; armed = false; held = false; joyEnd(); select = null; camX = 0;
   document.body.classList.add('range', 'cine');
   hero.visible = true; hero.position.copy(PLATFORM); hero.rotation.y = Math.PI;
-  hero.userData.setBowColor?.(BOW_COLORS[S.bow]); hero.userData.play?.('equip');
+  hero.userData.play?.('equip');
   cine = { kind: 'equip', t: 0 };
   SFX.draw();
 }
@@ -1146,6 +1237,9 @@ $('cSell').onclick = () => {
 
 // ---- panels ----
 let panel = null;
+const BOW_RAR = ['Common', 'Common', 'Common', 'Uncommon', 'Uncommon', 'Rare', 'Rare', 'Epic', 'Epic', 'Legendary', 'Mythic', 'Secret'];
+const RAR_HEX = { Common: ['#c8d4ec', '#92a2c8', '#60709a'], Uncommon: ['#8cf07a', '#3cc44a', '#1e8a34'], Rare: ['#7cc8ff', '#3a8cf0', '#1e56c0'], Epic: ['#d4a8ff', '#9a5cf0', '#6430c0'],
+  Legendary: ['#ffe070', '#ffb02a', '#d8780e'], Mythic: ['#ffa0e4', '#f050c0', '#a82a9a'], Secret: ['#5a5f70', '#2a2d3a', '#0e0f16'] }; // same card colours as the Roblox game
 function row(em, title, sub, btn, data) {
   return `<div class="row"><span class="em">${em}</span><div><b>${title}</b><small>${sub}</small></div>${btn ? `<button data-act="${data}">${btn}</button>` : ''}</div>`;
 }
@@ -1163,9 +1257,19 @@ const petRows = () => S.pets.length
   : '<p class="empty">No animals yet. Step into the 🏹 shooting zone, aim at an animal and shoot, then lead it into the pen.</p>';
 function render() {
   if (panel === 'bows') {
-    $('ptitle').textContent = '🏹 Bow Shop';
-    $('pbody').innerHTML = '<p class="hint">Each luck die rolls when you shoot. Their values multiply into your total luck.</p>' +
-      tierRows(BOWS, 'bow', b => b[0], b => b[2] ? `<span class="dice">${[...b[2]].map(ch => die3d(ch, 'x' + DICE[ch], 'mini')).join('')}</span>Max luck x${+[...b[2]].reduce((m, ch) => m * DICE[ch], 1).toFixed(2)}` : 'No luck dice');
+    $('ptitle').innerHTML = `<span class="shopIcon">🏹</span> Bow Shop <span class="cash">$${short(S.money)}</span>`;
+    const th = bowThumbs();
+    $('pbody').innerHTML = '<div class="cards">' + BOWS.map((b, i) => {
+      const rar = BOW_RAR[i], [c1, c2, c3] = RAR_HEX[rar], own = i <= S.bow, eq = i === S.bow, next = i === S.bow + 1;
+      const max = [...b[2]].reduce((m, ch) => m * DICE[ch], 1);
+      return `<div class="bcard ${eq ? 'eq' : ''} ${i > S.bow + 1 ? 'locked' : ''} ${i >= 7 ? 'rare' : ''}" style="--c1:${c1};--c2:${c2};--c3:${c3}">` +
+        `<div class="bname">${b[0]}</div><div class="brar">${rar}</div>` +
+        `<div class="bart"><i class="rays"></i>${th ? `<img src="${th[i]}" alt="">` : '<span class="bemoji">🏹</span>'}</div>` +
+        `<div class="bwell">${b[2] ? [...b[2]].map(ch => die3d(ch, 'x' + DICE[ch], 'mini')).join('') : '<small>no dice</small>'}</div>` +
+        `<div class="bluck">🍀 luck up to x${+max.toFixed(2)}</div>` +
+        (eq ? '<button class="equipped" disabled>✔ EQUIPPED</button>' : own ? '<button disabled>OWNED</button>' : next ? `<button data-act="bow">$${short(b[1])}</button>` : `<button disabled>🔒 $${short(b[1])}</button>`) + '</div>';
+    }).join('') + '</div>';
+    const cards = $('pbody').firstElementChild; cards.scrollLeft = Math.max(0, cards.children[S.bow].offsetLeft - 16);
   } else if (panel === 'dummy') {
     $('ptitle').textContent = '🎯 Dummy Upgrades';
     $('pbody').innerHTML = tierRows(DUMMIES, 'dummy', (d, i) => `Dummy Mk ${i + 1}`, d => `+${short(d[0])} Range per hit`);
@@ -1177,7 +1281,7 @@ function render() {
     $('pbody').innerHTML = petRows();
   }
 }
-function openPanel(id) { panel = id; render(); $('panel').hidden = false; held = false; joyEnd(); }
+function openPanel(id) { panel = id; $('panel').classList.toggle('shop', id === 'bows'); render(); $('panel').hidden = false; held = false; joyEnd(); }
 document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openPanel(b.dataset.open));
 $('pclose').onclick = () => { $('panel').hidden = true; panel = null; };
 $('panel').onclick = e => { if (e.target === $('panel')) $('pclose').onclick(); }; // tap outside to close
@@ -1192,7 +1296,7 @@ $('pbody').onclick = e => {
     if (!next) return;
     if (S.money < next[1]) { e.target.textContent = 'Need $' + short(next[1] - S.money); e.target.classList.add('no'); return; }
     S.money -= next[1]; S[act]++; SFX.coin(); SFX.rare();
-    if (act === 'bow') hero.userData.setBowColor?.(BOW_COLORS[S.bow]);
+    if (act === 'bow') equipBow();
   }
   save(); render();
 };
