@@ -1,6 +1,6 @@
 # Arrow Safari
 
-Mobile browser idle game. Tap animals to shoot them, keep your catches in a pen that earns $/s, train Range on the dummy to unlock farther zones, and buy better bows (luck dice), dummies and pens.
+3D phone game (three.js, no build step). Walk around base camp in first person, train Range by shooting the dummy, step into the shooting zone for a 45° view of the range, tap animals to shoot them, roll luck dice for size and mutations, and lead your catch into the pen where it earns $/s.
 
 Play: https://slickies.github.io/arrow-safari/ (Share → Add to Home Screen for a fullscreen app icon).
 

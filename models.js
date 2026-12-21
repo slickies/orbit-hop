@@ -1,0 +1,343 @@
+import * as THREE from 'three';
+
+const cube = new THREE.BoxGeometry();
+const oval = new THREE.SphereGeometry(0.5, 10, 8);
+const spike = new THREE.ConeGeometry(0.5, 1, 7);
+const disk = new THREE.CylinderGeometry(0.5, 0.5, 1, 32);
+const materials = new Map();
+const sides = [-1, 1];
+const ink = 0x211c32, cream = 0xffedc9, white = 0xfffaf4, gold = 0xffbe22;
+const pink = 0xff899d, brown = 0x733d2c, red = 0xeb3046, ice = 0x9fffff;
+
+function group(parent, x = 0, y = 0, z = 0) {
+  const node = new THREE.Group();
+  node.position.set(x, y, z);
+  parent?.add(node);
+  return node;
+}
+
+function part(geometry, parent, color, x, y, z, w, h, d) {
+  if (!materials.has(color)) materials.set(color, new THREE.MeshLambertMaterial({ color, flatShading: true }));
+  const mesh = new THREE.Mesh(geometry, materials.get(color));
+  mesh.position.set(x, y, z);
+  mesh.scale.set(w, h, d);
+  parent.add(mesh);
+  return mesh;
+}
+
+const ball = part.bind(null, oval);
+const box = part.bind(null, cube);
+const cone = part.bind(null, spike);
+
+// Neutral pose dimensions in rig space, measured once per species.
+const bounds = new Map();
+const species = [
+  ['Bunny', 0.72, white], ['Calf', 1.12, white], ['Hen', 0.75, 0xffdd99], ['Duck', 0.81, 0xbc8150], ['Unicorn', 1.95, white],
+  ['Squirrel', 0.74, 0xe17632], ['Fox', 0.96, 0xfa6328], ['Deer', 1.81, 0xce7439], ['Owl', 0.88, 0x975338], ['Bear', 1.72, 0x884623],
+  ['Zebra', 1.65, white], ['Giraffe', 2.4, 0xffbf43], ['Rhino', 1.66, 0x8895b5], ['Elephant', 2.34, 0x849ad0], ['Lion', 1.7, 0xffb62d],
+  ['Monkey', 0.96, 0x99512a], ['Parrot', 0.85, red], ['Sloth', 1.04, 0xb38b69], ['Tiger', 1.42, 0xff8421], ['Gorilla', 1.85, 0x443c59],
+  ['Penguin', 0.9, 0x202947], ['Seal', 0.76, 0xc7dcec], ['Bison', 1.74, 0x814126], ['Mammoth', 2.4, 0x994f32], ['Ice Dragon', 2.36, 0x38bbfa],
+];
+
+export function makeAnimal(zone, rarity) {
+  const [name, height, fur] = species[zone * 5 + rarity];
+  const root = group();
+  root.name = name;
+  const rig = group(root);
+  const bird = ['Hen', 'Duck', 'Owl', 'Parrot', 'Penguin'].includes(name);
+  const dragon = name === 'Ice Dragon';
+  const seal = name === 'Seal';
+  const tall = name === 'Giraffe';
+  const elephant = name === 'Elephant' || name === 'Mammoth';
+  const ape = ['Monkey', 'Sloth', 'Gorilla'].includes(name);
+  const heavy = elephant || ['Rhino', 'Bison', 'Gorilla', 'Bear'].includes(name);
+  const hip = seal ? 0.35 : bird ? 0.55 : tall ? 1.18 : 0.76;
+  const width = heavy ? 1.24 : 0.92;
+  const depth = bird ? 0.95 : 1.55;
+  const body = group(rig, 0, hip, 0);
+  const head = group(body, 0, tall ? 1.58 : bird ? 0.71 : seal ? 0.33 : 0.47, bird ? 0.28 : 0.74);
+  const tail = group(body, 0, 0.1, -depth * 0.43);
+  const legs = [], wings = [];
+  const face = name === 'Duck' ? 0x07866b : name === 'Bison' ? 0x482736 : fur;
+  const accent = rarity === 4 ? gold : cream;
+  ball(body, fur, 0, 0.04, 0, width, seal ? 0.7 : bird ? 1.13 : width, depth);
+  ball(head, face, 0, 0, 0, 0.94, 0.87, 0.9);
+  if (bird || ape || dragon || name === 'Bunny') ball(body, dragon ? ice : cream, 0, 0, 0.27, 0.75, 0.91, 0.51);
+  if (tall || name === 'Deer' || name === 'Unicorn' || name === 'Zebra') {
+    ball(body, fur, 0, head.position.y / 2, 0.55, 0.52, head.position.y + 0.48, 0.55).rotation.x = tall ? 0.24 : 0.46;
+  }
+  for (const s of sides) {
+    if (!seal) {
+      for (const end of bird ? [0] : sides) {
+        const arm = ape && end === 1;
+        const joint = group(rig, s * width * (arm ? 0.44 : 0.27), hip, end * 0.46);
+        const size = bird ? 0.11 : arm || heavy ? 0.36 : 0.22;
+        box(joint, bird ? gold : fur, 0, -hip / 2, 0, size, hip * 0.88, size);
+        box(joint, bird ? 0xff9322 : dragon ? ice : name === 'Bunny' ? pink : ink,
+          0, -hip + 0.08, 0.05, size + 0.07, 0.16, size + 0.17);
+        legs.push([joint, s * (end || 1)]);
+      }
+    }
+    if (bird || dragon || seal) {
+      const wing = group(body, s * 0.37, seal ? -0.16 : 0.26, seal ? 0.24 : 0);
+      const span = dragon ? 1.26 : 0.64;
+      ball(wing, dragon ? 0x527bfc : name === 'Parrot' ? 0x197bff : fur, s * span / 2, 0, -0.06, span, 0.18, 0.74);
+      if (dragon || name === 'Parrot') {
+        for (let j = 0; j < 3; j++) {
+          cone(wing, dragon ? ice : gold, s * span * (0.36 + j * 0.22), 0, -0.39, span * 0.38, 0.79 - j * 0.13, 0.14).rotation.x = -Math.PI / 2;
+        }
+      }
+      wings.push([wing, s]);
+      if (bird) wing.rotation.z = -s * 1.27;
+    }
+    if (name === 'Owl' || name === 'Penguin' || ape || name === 'Parrot') {
+      ball(head, cream, s * 0.19, 0.06, 0.31, 0.43, 0.47, 0.23);
+    }
+    if (name === 'Sloth') ball(head, brown, s * 0.23, 0.04, 0.4, 0.35, 0.16, 0.08).rotation.z = -s * 0.42;
+    const eye = name === 'Owl' ? 0.25 : 0.146;
+    ball(head, ink, s * 0.205, 0.075, 0.42, eye, eye * 1.12, 0.115);
+    ball(head, white, s * 0.205 - 0.022, 0.104, 0.472, 0.043, 0.043, 0.031);
+
+    if (elephant) {
+      ball(head, fur, s * 0.5, 0, -0.08, 0.68, 0.94, 0.29);
+      ball(head, name === 'Mammoth' ? brown : pink, s * 0.55, 0, 0.025, 0.42, 0.69, 0.12);
+      const tusk = name === 'Mammoth' ? 0.86 : 0.48;
+      cone(head, cream, s * 0.25, -0.28, 0.36 + tusk / 2, 0.19, tusk, 0.19).rotation.x = 1.46;
+      if (name === 'Mammoth') cone(head, cream, s * 0.25, -0.12, 1.13, 0.14, 0.39, 0.14).rotation.x = 0.45;
+    } else if (name === 'Bunny') {
+      ball(head, white, s * 0.21, 0.61, 0, 0.23, 0.86, 0.24).rotation.z = -s * 0.19;
+      ball(head, pink, s * 0.21, 0.63, 0.07, 0.13, 0.65, 0.13).rotation.z = -s * 0.19;
+    } else if (['Fox', 'Owl', 'Squirrel', 'Zebra', 'Deer', 'Unicorn'].includes(name)) {
+      cone(head, fur, s * 0.32, 0.39, 0, 0.34, 0.49, 0.27).rotation.z = -s * 0.32;
+      cone(head, name === 'Fox' ? ink : pink, s * 0.32, 0.39, 0.076, 0.19, 0.31, 0.16).rotation.z = -s * 0.32;
+    } else if (!bird && !seal && !dragon) {
+      ball(head, face, s * 0.4, ape ? 0.02 : 0.29, 0, 0.32, 0.33, 0.2);
+      ball(head, accent, s * 0.41, ape ? 0.02 : 0.29, 0.075, 0.19, 0.18, 0.095);
+    }
+    if (name === 'Deer' || tall) {
+      box(head, brown, s * 0.205, 0.54, -0.08, 0.075, 0.48, 0.085).rotation.z = -s * 0.27;
+      if (tall) ball(head, brown, s * 0.26, 0.77, -0.08, 0.16, 0.16, 0.16);
+      else box(head, brown, s * 0.34, 0.61, -0.08, 0.08, 0.39, 0.08).rotation.z = -s * 0.91;
+    }
+    if (dragon || name === 'Bison' || name === 'Calf') {
+      cone(head, dragon ? ice : cream, s * 0.33, 0.4, -0.04, 0.21, dragon ? 0.83 : 0.49, 0.23).rotation.z = -s * 0.59;
+    }
+    if (name === 'Tiger' || name === 'Zebra') {
+      for (let j = -1; j <= 1; j++) {
+        box(body, ink, s * (0.415 - Math.abs(j) * 0.052), 0.09, j * 0.32, 0.105, 0.55, 0.1).rotation.x = j * 0.25;
+      }
+      box(head, ink, s * 0.4, 0.04, 0.17, 0.1, 0.085, 0.31);
+    }
+    if (tall || name === 'Calf') {
+      for (let j = -1; j <= 1; j++) ball(body, tall ? brown : ink, s * 0.38, j * 0.1, j * 0.32, 0.18, 0.36, 0.32);
+      if (tall) ball(body, brown, s * 0.2, 0.88, 0.56, 0.17, 0.28, 0.26);
+    }
+  }
+
+  if (bird) {
+    if (name === 'Duck') ball(head, 0xff9723, 0, -0.1, 0.5, 0.55, 0.17, 0.56);
+    else cone(head, gold, 0, -0.09, 0.51, 0.28, 0.38, 0.25).rotation.x = 1.79;
+    if (name === 'Hen' || name === 'Parrot') {
+      for (let j = -1; j <= 1; j++) ball(head, name === 'Hen' ? red : gold, 0, 0.42, j * 0.16, 0.14, 0.39 - Math.abs(j) * 0.09, 0.24);
+    }
+    ball(tail, name === 'Parrot' ? 0x1595fc : face, 0, 0.09, -0.18, 0.41, 0.22, 0.65).rotation.x = 0.49;
+  } else if (elephant) {
+    ball(head, fur, 0, -0.45, 0.49, 0.31, 1.09, 0.32).rotation.x = -0.2;
+    ball(head, fur, 0, -0.86, 0.7, 0.29, 0.28, 0.47);
+    if (name === 'Mammoth') for (let j = -1; j <= 1; j++) cone(head, brown, j * 0.19, 0.34, 0.26, 0.33, 0.41, 0.35).rotation.x = 2.84;
+  } else {
+    ball(head, name === 'Calf' ? pink : dragon ? ice : cream, 0, -0.145, 0.39, 0.55, 0.34, 0.37);
+    ball(head, name === 'Bunny' ? pink : ink, 0, -0.09, 0.55, 0.19, 0.12, 0.1);
+  }
+
+  if (name === 'Squirrel' || name === 'Fox') {
+    const up = name === 'Squirrel';
+    ball(tail, fur, 0, up ? 0.38 : 0.12, -0.35, 0.52, 0.56, 1.21).rotation.x = up ? 1.22 : 0.32;
+    ball(tail, cream, 0, up ? 0.84 : 0.27, up ? -0.29 : -0.81, 0.37, 0.38, 0.43);
+  } else if (seal) {
+    for (const s of sides) ball(tail, fur, s * 0.21, -0.26, -0.18, 0.36, 0.16, 0.62).rotation.y = -s * 0.55;
+  } else if (name === 'Bunny') {
+    ball(tail, white, 0, 0, -0.08, 0.39, 0.39, 0.39);
+  } else if (dragon) {
+    cone(tail, fur, 0, 0, -0.47, 0.48, 1.21, 0.48).rotation.x = -Math.PI / 2;
+  } else if (!bird && name !== 'Gorilla') {
+    box(tail, fur, 0, -0.21, -0.16, 0.1, 0.65, 0.1).rotation.x = 0.48;
+    ball(tail, name === 'Unicorn' ? pink : ink, 0, -0.49, -0.31, 0.17, 0.23, 0.18);
+    if (name === 'Monkey') ball(tail, brown, 0, -0.26, -0.48, 0.14, 0.65, 0.17).rotation.x = -0.48;
+  }
+  if (name === 'Lion' || name === 'Bison') {
+    ball(head, name === 'Lion' ? 0xbd4820 : 0x502335, 0, 0, -0.21, 1.46, 1.41, 0.76);
+  }
+  if (name === 'Gorilla') ball(body, 0x847997, 0, 0.31, 0.17, 1.65, 0.81, 0.84);
+  if (name === 'Rhino' || name === 'Unicorn') {
+    const horn = name === 'Unicorn';
+    cone(head, horn ? gold : cream, 0, horn ? 0.62 : 0.1, horn ? 0.2 : 0.55, 0.23, 0.67, 0.26).rotation.x = 0.23;
+  }
+  if (name === 'Unicorn' || name === 'Zebra') {
+    for (let j = 0; j < 3; j++) ball(head, name === 'Zebra' ? ink : [pink, 0xb075ff, ice][j], 0, 0.41 - j * 0.15, -0.09 - j * 0.17, 0.24, 0.37, 0.42);
+  }
+  if (rarity === 4 && name !== 'Unicorn') {
+    for (let j = -1; j <= 1; j++) cone(head, gold, j * 0.14, 0.46, 0.16, 0.2, j ? 0.29 : 0.43, 0.19);
+  }
+
+  if (!bounds.has(name)) bounds.set(name, new THREE.Box3().setFromObject(rig, true));
+  const { min, max } = bounds.get(name);
+  const scale = height / (max.y - min.y);
+  rig.scale.setScalar(scale);
+  rig.position.set(0, -min.y * scale, -(max.z + min.z) * scale / 2);
+  const base = rig.position.y;
+  root.userData.height = height;
+  root.userData.radius = scale * (max.z - min.z + width) / 4;
+  if (rarity === 4) root.userData.legendary = true;
+  let time = Math.random() * 6.28, phase = 0;
+  root.userData.update = (dt, speed) => {
+    time += dt;
+    phase += dt * speed * 5 / height;
+    const move = Math.min(1, Math.abs(speed) * 2);
+    const step = move * Math.sin(phase);
+    for (const [joint, sign] of legs) joint.rotation.x = sign * step * 0.51;
+    body.position.y = hip + 0.014 * (Math.sin(time * 3) + (seal ? 1 : 0)) + 0.053 * Math.abs(step);
+    head.rotation.x = 0.053 * Math.sin(time * 2) + step * 0.095;
+    head.rotation.y = 0.19 * Math.sin(time * 1.38) * (1 - move * 0.72);
+    tail.rotation.y = 0.24 * Math.sin(time * 3.6) + step * 0.38;
+    for (const [wing, sign] of wings) {
+      wing.rotation.z = sign * (dragon ? 0.39 + 0.38 * Math.sin(time * 4 + phase)
+        : seal ? -0.11 + step * 0.14 : -1.27 + move * (1.21 + 0.68 * Math.sin(phase * 2)));
+    }
+    if (dragon) rig.position.y = base + scale * (0.13 + 0.09 * Math.sin(time * 4));
+  };
+  return root;
+}
+
+const wood = 0x995633, timber = 0xcf8650, leaf = 0x4ca843;
+function still() {}
+
+export function makeDeco(zone, i) {
+  const root = group();
+  const kind = zone * 3 + i;
+  let radius = 0;
+  if (kind === 0 || kind === 1 || kind === 11) {
+    const jungle = kind === 11;
+    for (let j = -1; j <= 1; j++) {
+      const x = j * (jungle ? 0.4 : 0.22), z = j ? -0.07 : 0.09;
+      const y = (jungle ? 0.85 : 0.44) - Math.abs(j) * 0.12;
+      box(root, leaf, x, y / 2, z, 0.042, y, 0.042);
+      ball(root, leaf, x + 0.06, y / 2, z, 0.1, 0.26, 0.08).rotation.z = -0.75;
+      if (kind === 1) ball(root, [pink, red, gold][j + 1], x, y, z, 0.19, 0.29, 0.19);
+      else {
+        const bloom = group(root, x, y, z);
+        bloom.rotation.x = -0.65;
+        bloom.scale.setScalar(jungle ? 1.95 : 1);
+        for (let k = 0; k < 5; k++) {
+          const a = k * Math.PI * 0.4;
+          ball(bloom, jungle ? 0xff297e : white, Math.sin(a) * 0.09, Math.cos(a) * 0.09, 0, 0.13, 0.19, 0.08).rotation.z = -a;
+        }
+        ball(bloom, gold, 0, 0, 0.04, 0.14, 0.14, 0.12);
+      }
+    }
+  } else if (kind === 2) {
+    for (let j = -1; j <= 1; j++) ball(root, j ? leaf : 0x79cb42, j * 0.44, 0.32, 0, 0.99, j ? 0.71 : 1.03, 0.91);
+  } else if (kind === 3 || kind === 13) {
+    radius = 0.36;
+    box(root, wood, 0, 1, 0, 0.54, 2, 0.54);
+    for (let j = 0; j < 3; j++) {
+      const w = 3.5 - j * 0.71;
+      cone(root, [0x155c4b, 0x208558, 0x39ab62][j], 0, 2.5 + j, 0, w, 3, w);
+      if (kind === 13) cone(root, white, 0, 2.88 + j, 0, w * 0.83, 2.42, w * 0.83);
+    }
+  } else if (kind === 4 || kind === 6) {
+    radius = 0.48;
+    const oak = kind === 4;
+    box(root, wood, 0, 1.6, 0, 0.67, 3.2, 0.67);
+    for (let j = -1; j <= 1; j++) {
+      const x = j * (oak ? 1.07 : 1.64);
+      if (j) box(root, wood, x / 2, 2.55, 0, 0.36, oak ? 1.84 : 2.28, 0.39).rotation.z = -j * (oak ? 0.66 : 0.85);
+      ball(root, oak ? (j ? leaf : 0x77c23b) : (j ? 0x819a28 : 0xacbd32),
+        x, 3.66 - Math.abs(j) * 0.4, 0, oak ? 2.92 : 3.91, oak ? 2.69 : 0.97, oak ? 3 : 3.74);
+    }
+  } else if (kind === 5) {
+    ball(root, cream, 0, 0.23, 0, 0.31, 0.46, 0.31);
+    ball(root, red, 0, 0.44, 0, 0.82, 0.44, 0.82);
+    for (const s of sides) ball(root, white, s * 0.18, 0.58, 0.21, 0.14, 0.09, 0.14);
+  } else if (kind === 7) {
+    radius = 0.76;
+    ball(root, 0x9e8174, 0, 0.39, 0, 1.71, 1.28, 1.38);
+    ball(root, 0xc39e80, 0.53, 0.21, 0.29, 0.97, 0.71, 0.95);
+  } else if (kind === 8) {
+    for (let j = -3; j <= 3; j++) cone(root, j % 2 ? gold : 0xe6ae53, j * 0.08, 0.27, j % 2 * 0.09, 0.12, 0.72, 0.13).rotation.z = -j * 0.24;
+  } else if (kind === 9 || kind === 10) {
+    const palm = kind === 9;
+    if (palm) {
+      radius = 0.32;
+      box(root, timber, 0, 2, 0, 0.44, 4, 0.44);
+      for (const s of sides) ball(root, brown, s * 0.23, 3.74, 0.22, 0.47, 0.54, 0.47);
+    }
+    for (let j = 0; j < 9; j++) {
+      const frond = group(root, 0, palm ? 4 : 0, 0);
+      frond.rotation.y = j * Math.PI * 2 / 9;
+      frond.rotation.x = (palm ? -0.13 : -0.48) + (j % 2 ? 0.24 : -0.25);
+      ball(frond, j % 2 ? 0x128453 : 0x65c53d, 0, 0, palm ? 1 : 0.57, palm ? 1.04 : 0.42, 0.24, palm ? 2.51 : 1.39);
+    }
+  } else if (kind === 12) {
+    radius = 0.51;
+    for (let j = -1; j <= 1; j++) cone(root, j ? 0x58c8ff : ice, j * 0.42, j ? 0.59 : 1.19, 0, 0.83, j ? 1.49 : 2.4, 0.91).rotation.z = -j * 0.41;
+  } else {
+    radius = 0.79;
+    box(root, 0x72cdfc, 0, 0.56, 0, 1.52, 1.12, 1.34);
+    box(root, 0xe6ffff, 0, 1.12, 0, 1.57, 0.19, 1.4);
+  }
+  root.userData.radius = radius;
+  root.userData.update = still;
+  return root;
+}
+
+export function makeDummy() {
+  const root = group();
+  const target = group(root, 0, 1.21, 0);
+  for (const s of sides) {
+    box(root, wood, s * 0.28, 0.59, -0.12, 0.12, 1.2, 0.15).rotation.z = s * 0.22;
+    box(root, timber, s * 0.4, 0.055, 0, 0.18, 0.11, 0.76);
+  }
+  box(root, timber, 0, 0.49, -0.12, 0.78, 0.11, 0.11);
+  for (const [j, color] of [wood, white, red, white, red, white, red].entries()) {
+    const diameter = j ? 1.12 - (j - 1) * 0.19 : 1.2;
+    part(disk, target, color, 0, 0, j * 0.009, diameter, 0.16, diameter).rotation.x = Math.PI / 2;
+  }
+  let elapsed = 0.45;
+  root.userData.radius = 0.6;
+  root.userData.height = 1.81;
+  root.userData.hit = () => { elapsed = 0; };
+  root.userData.update = dt => {
+    elapsed = Math.min(0.45, elapsed + dt);
+    target.rotation.x = -0.32 * Math.sin(elapsed * 36) * (1 - elapsed / 0.45) ** 2;
+  };
+  return root;
+}
+
+export function makeFence(length) {
+  const root = group();
+  const count = Math.max(1, Math.ceil(length / 2.4));
+  for (let j = 0; j <= count; j++) box(root, wood, length * j / count, 0.55, 0, 0.15, 1.1, 0.17);
+  for (const y of [0.38, 0.86]) box(root, timber, length / 2, y, 0, length, 0.14, 0.1);
+  root.userData.update = still;
+  return root;
+}
+
+if (globalThis.__MODELS_SELFTEST === true) {
+  const dummy = makeDummy();
+  dummy.userData.hit();
+  const models = [dummy, makeFence(5)];
+  for (let zone = 0; zone < 5; zone++) {
+    for (let rarity = 0; rarity < 5; rarity++) {
+      const animal = makeAnimal(zone, rarity);
+      const { radius, height } = animal.userData;
+      if (![radius, height].every(n => Number.isFinite(n) && n > 0)) throw new Error(animal.name);
+      models.push(animal);
+    }
+    for (let i = 0; i < 3; i++) models.push(makeDeco(zone, i));
+  }
+  for (const model of models) {
+    model.userData.update(0.016, 1.5);
+    model.userData.update(0.016, 0);
+  }
+}
